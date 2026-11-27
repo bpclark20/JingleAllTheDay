@@ -22,8 +22,8 @@ from broadcast_routing import (
     virtual_device_guide,
 )
 import remote_server as _remote_server
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QKeySequence, QPixmap
+from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtGui import QDesktopServices, QKeySequence, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -125,8 +125,8 @@ class OptionsDialog(QDialog):
         self._mixer_enabled_checkbox = QCheckBox("Enable in-app microphone + jingle mixer")
         self._mixer_enabled_checkbox.setChecked(bool(options.mixer_enabled))
         self._mixer_enabled_checkbox.setToolTip(
-            "Foundation setting for future internal microphone+jingle mixing. "
-            "Current builds persist this setting but do not yet switch playback behavior."
+            "Mix the microphone below into the Broadcast Device together with the jingles, "
+            "so Discord/OBS can use a single virtual input (e.g. CABLE Output on Windows)."
         )
         mixer_enabled_row.addWidget(self._mixer_enabled_checkbox)
         mixer_enabled_row.addStretch()
@@ -141,7 +141,7 @@ class OptionsDialog(QDialog):
         self._microphone_device_combo = QComboBox()
         self._microphone_device_combo.setMinimumWidth(340)
         self._microphone_device_combo.setToolTip(
-            "Input device reserved for future in-app microphone+jingle mixing."
+            "Your real microphone, mixed into the Broadcast Device when Mixer Mode is on."
         )
         microphone_row.addWidget(self._microphone_device_combo)
 
@@ -171,7 +171,7 @@ class OptionsDialog(QDialog):
         self._microphone_gain_slider.setPageStep(5)
         self._microphone_gain_slider.setValue(max(0, min(200, int(options.microphone_gain_percent))))
         self._microphone_gain_slider.setToolTip(
-            "Input gain for future internal microphone mixing. 100% is unity gain."
+            "Microphone level in the broadcast mix. 100% is unity gain."
         )
         microphone_gain_row.addWidget(self._microphone_gain_slider)
 
@@ -180,6 +180,27 @@ class OptionsDialog(QDialog):
         microphone_gain_row.addWidget(self._microphone_gain_value_label)
 
         root.addLayout(microphone_gain_row)
+
+        broadcast_jingle_row = QHBoxLayout()
+        broadcast_jingle_label = QLabel("Jingle Mix")
+        broadcast_jingle_label.setFixedWidth(100)
+        broadcast_jingle_row.addWidget(broadcast_jingle_label)
+
+        self._broadcast_jingle_slider = QSlider(Qt.Orientation.Horizontal)
+        self._broadcast_jingle_slider.setRange(0, 100)
+        self._broadcast_jingle_slider.setPageStep(5)
+        self._broadcast_jingle_slider.setValue(_coerce_volume_percent(options.broadcast_jingle_percent))
+        self._broadcast_jingle_slider.setToolTip(
+            "Jingle level in the broadcast mix sent to the Broadcast Device. "
+            "Independent of Live Volume, which only affects what you hear locally."
+        )
+        broadcast_jingle_row.addWidget(self._broadcast_jingle_slider)
+
+        self._broadcast_jingle_value_label = QLabel()
+        self._broadcast_jingle_value_label.setFixedWidth(52)
+        broadcast_jingle_row.addWidget(self._broadcast_jingle_value_label)
+
+        root.addLayout(broadcast_jingle_row)
 
         live_volume_row = QHBoxLayout()
         live_volume_label = QLabel("Live Volume")
@@ -378,8 +399,10 @@ class OptionsDialog(QDialog):
         self._live_volume_slider.valueChanged.connect(self._sync_volume_labels)
         self._preview_volume_slider.valueChanged.connect(self._sync_volume_labels)
         self._microphone_gain_slider.valueChanged.connect(self._sync_volume_labels)
+        self._broadcast_jingle_slider.valueChanged.connect(self._sync_volume_labels)
         self._live_device_combo.currentIndexChanged.connect(self._refresh_broadcast_warning)
         self._broadcast_device_combo.currentIndexChanged.connect(self._refresh_broadcast_warning)
+        self._microphone_device_combo.currentIndexChanged.connect(self._refresh_broadcast_warning)
         self._mixer_enabled_checkbox.toggled.connect(self._refresh_broadcast_warning)
         self._sync_volume_labels()
         self._refresh_broadcast_warning()
@@ -564,6 +587,7 @@ class OptionsDialog(QDialog):
             microphone_input_device=self._combo_text(self._microphone_device_combo),
             recording_input_device=-1 if recording_device is None else recording_device,
             microphone_gain_percent=max(0, min(200, int(self._microphone_gain_slider.value()))),
+            broadcast_jingle_percent=_coerce_volume_percent(self._broadcast_jingle_slider.value()),
             live_volume_percent=_coerce_volume_percent(self._live_volume_slider.value()),
             preview_volume_percent=_coerce_volume_percent(self._preview_volume_slider.value()),
             recent_window_days=_coerce_recent_window_days(self._recent_window_days_spin.value()),
@@ -588,7 +612,8 @@ class OptionsDialog(QDialog):
         live = str(self._live_device_combo.currentData() or "").strip()
         broadcast = str(self._broadcast_device_combo.currentData() or "").strip()
         mixer_enabled = bool(self._mixer_enabled_checkbox.isChecked())
-        messages = broadcast_route_warnings(live, broadcast, mixer_enabled)
+        microphone = str(self._microphone_device_combo.currentData() or "").strip()
+        messages = broadcast_route_warnings(live, broadcast, mixer_enabled, microphone)
         self._broadcast_warning_label.setText("\n".join(messages))
 
     def selected_recording_device(self) -> int | None:
@@ -642,6 +667,7 @@ class OptionsDialog(QDialog):
         self._live_volume_value_label.setText(f"{self._live_volume_slider.value()}%")
         self._preview_volume_value_label.setText(f"{self._preview_volume_slider.value()}%")
         self._microphone_gain_value_label.setText(f"{self._microphone_gain_slider.value()}%")
+        self._broadcast_jingle_value_label.setText(f"{self._broadcast_jingle_slider.value()}%")
 
 
 class AudioDiagnosticsDialog(QDialog):
@@ -690,6 +716,13 @@ class AudioDiagnosticsDialog(QDialog):
                 guide_btn = QPushButton(label)
                 guide_btn.clicked.connect(lambda _checked=False, text=commands: self._copy_text(text))
                 button_row.addWidget(guide_btn)
+            for label, url in guide.links:
+                link_btn = QPushButton(label)
+                link_btn.setToolTip(url)
+                link_btn.clicked.connect(
+                    lambda _checked=False, target=url: QDesktopServices.openUrl(QUrl(target))
+                )
+                button_row.addWidget(link_btn)
 
         button_row.addStretch()
 

@@ -109,7 +109,10 @@ class MainWindowAudioDiagnosticsMixin:
 
     def _broadcast_route_warnings(self) -> list[str]:
         return broadcast_route_warnings(
-            self._output_device, self._broadcast_output_device, self._mixer_enabled
+            self._output_device,
+            self._broadcast_output_device,
+            self._mixer_enabled,
+            self._microphone_input_device,
         )
 
     def _virtual_device_assistant_snapshot(self) -> dict[str, Any]:

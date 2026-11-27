@@ -86,6 +86,9 @@ class OptionsSettings:
     # PortAudio input device index; -1 means "use the default input".
     recording_input_device: int = -1
     microphone_gain_percent: int = 100
+    # Level of jingles in the broadcast mix (mic + jingles sent to the
+    # Broadcast Device), independent of the local Live/Preview volume.
+    broadcast_jingle_percent: int = 100
     live_volume_percent: int = 100
     preview_volume_percent: int = 100
     recent_window_days: int = 14
@@ -111,6 +114,9 @@ class OptionsSettings:
             recording_input_device=recording_input_device,
             microphone_gain_percent=_clamp_microphone_gain_percent(
                 settings.value("options/microphoneGainPercent", defaults.microphone_gain_percent)
+            ),
+            broadcast_jingle_percent=coerce_volume_percent(
+                settings.value("options/broadcastJinglePercent", defaults.broadcast_jingle_percent)
             ),
             live_volume_percent=coerce_volume_percent(
                 settings.value("options/liveVolumePercent", defaults.live_volume_percent)
@@ -149,6 +155,7 @@ class OptionsSettings:
         settings.setValue("options/microphoneInputDevice", self.microphone_input_device)
         settings.setValue("options/recordingInputDevice", self.recording_input_device)
         settings.setValue("options/microphoneGainPercent", self.microphone_gain_percent)
+        settings.setValue("options/broadcastJinglePercent", self.broadcast_jingle_percent)
         settings.setValue("options/liveVolumePercent", self.live_volume_percent)
         settings.setValue("options/previewVolumePercent", self.preview_volume_percent)
         settings.setValue("options/recentWindowDays", self.recent_window_days)

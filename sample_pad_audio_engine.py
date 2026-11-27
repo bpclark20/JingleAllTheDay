@@ -118,6 +118,11 @@ _LOW_LATENCY_BLOCKSIZE = 128
 _FALLBACK_BLOCKSIZE = 256
 _MIX_HEADROOM = 0.92
 _STREAMING_MIN_SECONDS = 120.0
+# Most microphone audio kept queued for the output callback. The mic and the
+# output device (e.g. a VB-CABLE virtual device on Windows) run on independent
+# clocks, so without a cap the queue slowly grows and the mic falls behind the
+# jingles over a long session. Excess is dropped from the oldest end.
+_MAX_INPUT_LATENCY_SECONDS = 0.06
 
 
 class _Voice:
@@ -562,16 +567,24 @@ class SamplePadAudioEngine:
             start_position_seconds=start_position_seconds,
         )
 
-    def stop(self, pad_index: int | None = None) -> None:
-        """Fade out and stop one pad voice or all voices."""
+    def stop(self, pad_index: int | None = None, *, keep_pads: frozenset[int] = frozenset()) -> None:
+        """Fade out and stop one pad voice or all voices.
+
+        With *pad_index* None, voices whose pad index is in *keep_pads* keep
+        playing (e.g. a main-window jingle mirrored into this engine).
+        """
         if not _AVAILABLE:
             return
         with self._lock:
             fade_samples = max(1, int((self._stream_samplerate or 44100) * 0.002))
             if pad_index is None:
-                self._pending_pad_triggers.clear()
+                for pending_pad in list(self._pending_pad_triggers):
+                    if pending_pad not in keep_pads:
+                        self._pending_pad_triggers.pop(pending_pad, None)
                 _poly_log(f"[{self._name}] stop(all) fading {len(self._voices)} voice(s)")
                 for voice in self._voices.values():
+                    if voice.pad_index in keep_pads:
+                        continue
                     self._begin_voice_fade(voice, fade_samples)
                 return
 
@@ -872,6 +885,25 @@ class SamplePadAudioEngine:
         with self._lock:
             if frames <= 0 or not self._input_buffer:
                 return np.zeros((0, channels), dtype=np.float32)
+
+            # Drop the oldest backlog so mic latency stays bounded (clock drift
+            # between input and output devices, or capture that started before
+            # the output stream opened).
+            keep_frames = int(frames) + max(
+                int(frames) * 2,
+                int((self._input_samplerate or 44100) * _MAX_INPUT_LATENCY_SECONDS),
+            )
+            excess = self._input_buffer_frames - keep_frames
+            while excess > 0 and self._input_buffer:
+                oldest = self._input_buffer[0]
+                if oldest.shape[0] <= excess:
+                    self._input_buffer.popleft()
+                    self._input_buffer_frames -= oldest.shape[0]
+                    excess -= oldest.shape[0]
+                else:
+                    self._input_buffer[0] = oldest[excess:].copy()
+                    self._input_buffer_frames -= excess
+                    excess = 0
 
             pieces: list[np.ndarray] = []
             frames_needed = int(frames)

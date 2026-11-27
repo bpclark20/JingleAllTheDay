@@ -214,7 +214,12 @@ class MainWindow(
         self._sp_monitor_engine: _SamplePadAudioEngine = _SamplePadAudioEngine(name="monitor")
         self._sp_engine.set_streaming_min_seconds(self._sample_pad_streaming_min_seconds)
         self._sp_engine.set_mixer_enabled(self._mixer_enabled)
+        # Broadcast-mix levels: mic gain and jingle level in what Discord/OBS
+        # hear. Mic mute is a session-only toggle from the Broadcast Mix window.
+        self._broadcast_mic_muted = False
+        self._broadcast_mix_window: Any | None = None
         self._sp_engine.set_input_gain(self._microphone_gain_percent / 100.0)
+        self._sp_engine.set_master_gain(self._broadcast_jingle_percent / 100.0)
         self._sp_monitor_engine.set_streaming_min_seconds(self._sample_pad_streaming_min_seconds)
         self._sp_monitor_engine.set_mixer_enabled(False)
         self._sample_pads_dirty: bool = False
@@ -516,6 +521,14 @@ class MainWindow(
         self._sample_pads_btn.clicked.connect(self._on_sample_pads_btn_clicked)
         playback_row.addWidget(self._sample_pads_btn)
 
+        self._broadcast_mix_btn = QPushButton("Broadcast Mix")
+        self._broadcast_mix_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._broadcast_mix_btn.setToolTip(
+            "Adjust how loud your microphone and jingles are in the mix sent to the Broadcast Device (Discord/OBS)"
+        )
+        self._broadcast_mix_btn.clicked.connect(self._on_open_broadcast_mix)
+        playback_row.addWidget(self._broadcast_mix_btn)
+
         self._refresh_volume_controls()
         root.addLayout(playback_row)
 
@@ -759,6 +772,7 @@ class MainWindow(
             microphone_input_device=self._microphone_input_device,
             recording_input_device=self._recording_input_device,
             microphone_gain_percent=self._microphone_gain_percent,
+            broadcast_jingle_percent=self._broadcast_jingle_percent,
             live_volume_percent=self._live_volume_percent,
             preview_volume_percent=self._preview_volume_percent,
             recent_window_days=self._recent_window_days,
@@ -778,6 +792,7 @@ class MainWindow(
         self._microphone_input_device = options.microphone_input_device
         self._recording_input_device = options.recording_input_device
         self._microphone_gain_percent = options.microphone_gain_percent
+        self._broadcast_jingle_percent = options.broadcast_jingle_percent
         self._live_volume_percent = options.live_volume_percent
         self._preview_volume_percent = options.preview_volume_percent
         self._recent_window_days = options.recent_window_days
@@ -814,11 +829,13 @@ class MainWindow(
             self._refresh_recent_runtime_from_store()
         self._sp_engine.set_streaming_min_seconds(self._sample_pad_streaming_min_seconds)
         self._sp_engine.set_mixer_enabled(self._mixer_enabled)
-        self._sp_engine.set_input_gain(self._microphone_gain_percent / 100.0)
+        self._apply_broadcast_mix_gains()
         self._apply_mixer_input_device(notify_errors=True)
         self._refresh_mode_toggle_state(notify_if_disabled=True)
         self._refresh_volume_controls()
         self._apply_output_device()
+        self._resync_main_broadcast_mirror()
+        self._refresh_broadcast_mix_window()
 
         new_dir = dialog.selected_folder()
         if new_dir != self._samples_dir:

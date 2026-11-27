@@ -265,7 +265,12 @@ class MainWindowSamplePadMixin:
     def stop_sample_pad_jingle(self, pad_index: int = -1) -> None:
         """Stop playback from a sample pad (used by Release mode)."""
         if _sp_engine_mod.is_available():
-            self._sp_engine.stop(None if pad_index == -1 else pad_index)
+            # The broadcast engine also carries the mirrored main-window jingle;
+            # stopping pads must not cut it off for Discord/OBS listeners.
+            self._sp_engine.stop(
+                None if pad_index == -1 else pad_index,
+                keep_pads=frozenset({self._main_playback_pad_index}),
+            )
             self._sp_monitor_engine.stop(None if pad_index == -1 else pad_index)
             return
 
@@ -287,7 +292,7 @@ class MainWindowSamplePadMixin:
     def stop_all_sample_pad_playback(self) -> None:
         """Stop all currently active sample-pad playback voices."""
         if _sp_engine_mod.is_available():
-            self._sp_engine.stop(None)
+            self._sp_engine.stop(None, keep_pads=frozenset({self._main_playback_pad_index}))
             self._sp_monitor_engine.stop(None)
             self._status.showMessage("All sample pad playback stopped.")
             return

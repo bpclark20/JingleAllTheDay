@@ -9,6 +9,7 @@ from PyQt6.QtGui import QKeyEvent
 from app_helpers import QMediaPlayer
 from models_store import JingleRecord
 from playlists_window import PlaylistsWindow
+import sample_pad_audio_engine as _sp_engine_mod
 
 MEDIA_PLAY_KEYS = tuple(
     key
@@ -172,7 +173,7 @@ class MainWindowPlaybackMixin:
                     info = self._main_playback_engine.pad_playback_info(self._main_playback_pad_index)
                     position_offset_ms = int(round(float(info.get("position_seconds", 0.0)) * 1000.0))
                     self._main_playback_paused_position_ms = self._current_clip_start_ms + position_offset_ms
-                    self._main_playback_engine.stop(self._main_playback_pad_index)
+                    self._stop_main_engine_voice()
                 self._main_playback_state = "paused"
                 self._main_playback_timer.stop()
                 self._set_play_button_state("paused")
@@ -460,6 +461,75 @@ class MainWindowPlaybackMixin:
             self._status.showMessage(f"Main playback engine unavailable: {exc}")
             return False
 
+    # ------------------------------------------------------------------
+    # Broadcast mirror: in Live mode, a main-window jingle also plays on the
+    # broadcast engine, so it lands in the same mix as the microphone on the
+    # Broadcast Device (e.g. VB-CABLE on Windows, a null sink on Linux) while
+    # the Live device stays a local monitor. Preview mode is never mirrored.
+    # ------------------------------------------------------------------
+
+    def _main_broadcast_mirror_target(self) -> str:
+        if self._main_playback_engine is None or not _sp_engine_mod.is_available():
+            return ""
+        if self._is_preview_mode and self._can_use_preview_mode():
+            return ""
+        target = self._broadcast_output_device.strip()
+        if not target:
+            return ""
+        if self._normalize_device_key(target) == self._normalize_device_key(self._active_output_device()):
+            return ""
+        return target
+
+    def _apply_main_broadcast_mirror_mute(self) -> None:
+        if not _sp_engine_mod.is_available():
+            return
+        self._sp_engine.set_pad_mix(self._main_playback_pad_index, 100, 0, self._is_muted, False)
+
+    def _start_main_broadcast_mirror(self, start_position_ms: int) -> None:
+        if not _sp_engine_mod.is_available():
+            return
+        target = self._main_broadcast_mirror_target()
+        if not target or not self._current_playing_path:
+            self._sp_engine.stop(self._main_playback_pad_index)
+            return
+        clip_start_ms = self._current_clip_start_ms
+        clip_stop_ms = self._current_clip_stop_ms
+        try:
+            self._sp_engine.set_device(target, blocksize=self._sample_pad_blocksize)
+            self._apply_broadcast_mix_gains()
+            self._apply_main_broadcast_mirror_mute()
+            self._sp_engine.trigger(
+                path=self._current_playing_path,
+                volume=1.0,
+                clip_start_seconds=clip_start_ms / 1000.0,
+                clip_stop_seconds=0.0 if clip_stop_ms < 0 else (clip_stop_ms / 1000.0),
+                loop=self._playback_mode == "loop" or self._sample_pad_looping,
+                pad_index=self._main_playback_pad_index,
+                start_position_seconds=max(clip_start_ms, int(start_position_ms)) / 1000.0,
+            )
+        except Exception as exc:
+            self._status.showMessage(f"Could not send jingle to the Broadcast Device: {exc}")
+
+    def _stop_main_engine_voice(self) -> None:
+        """Stop the main-window jingle locally and on the broadcast mirror."""
+        if self._main_playback_engine is not None:
+            self._main_playback_engine.stop(self._main_playback_pad_index)
+        if _sp_engine_mod.is_available():
+            self._sp_engine.stop(self._main_playback_pad_index)
+
+    def _resync_main_broadcast_mirror(self) -> None:
+        """Start/stop the mirror after a Live/Preview or device change mid-playback."""
+        if not _sp_engine_mod.is_available() or self._main_playback_engine is None:
+            return
+        if self._main_playback_state != "playing" or not self._main_broadcast_mirror_target():
+            self._sp_engine.stop(self._main_playback_pad_index)
+            return
+        info = self._main_playback_engine.pad_playback_info(self._main_playback_pad_index)
+        position_ms = self._current_clip_start_ms + int(
+            round(float(info.get("position_seconds", 0.0)) * 1000.0)
+        )
+        self._start_main_broadcast_mirror(position_ms)
+
     def _start_main_engine_clip(self, start_position_ms: int) -> bool:
         if self._main_playback_engine is None:
             return False
@@ -483,6 +553,7 @@ class MainWindowPlaybackMixin:
             pad_index=self._main_playback_pad_index,
             start_position_seconds=start_position_ms / 1000.0,
         )
+        self._start_main_broadcast_mirror(start_position_ms)
         self._main_playback_state = "playing"
         self._main_playback_paused_position_ms = start_position_ms
         self._main_playback_timer.start()
@@ -556,7 +627,7 @@ class MainWindowPlaybackMixin:
         if self._main_playback_state != "playing":
             return
 
-        self._main_playback_engine.stop(self._main_playback_pad_index)
+        self._stop_main_engine_voice()
         self._start_main_engine_clip(position_ms)
 
     def _play_record(self, record_index: int) -> bool:
@@ -644,7 +715,7 @@ class MainWindowPlaybackMixin:
         self._main_playback_duration_ms = max(0, clip_stop_ms if clip_stop_ms >= 0 else int(round(record.duration_seconds * 1000.0)))
         self._main_playback_paused_position_ms = clip_start_ms
 
-        self._main_playback_engine.stop(self._main_playback_pad_index)
+        self._stop_main_engine_voice()
         if not self._start_main_engine_clip(clip_start_ms):
             return False
 
@@ -725,7 +796,7 @@ class MainWindowPlaybackMixin:
                     info = self._main_playback_engine.pad_playback_info(self._main_playback_pad_index)
                     position_offset_ms = int(round(float(info.get("position_seconds", 0.0)) * 1000.0))
                     self._main_playback_paused_position_ms = self._current_clip_start_ms + position_offset_ms
-                    self._main_playback_engine.stop(self._main_playback_pad_index)
+                    self._stop_main_engine_voice()
                 self._main_playback_state = "paused"
                 self._main_playback_timer.stop()
                 self._set_play_button_state("paused")
@@ -823,7 +894,7 @@ class MainWindowPlaybackMixin:
         if self._using_main_playback_engine():
             if self._main_playback_state in ("playing", "paused"):
                 if self._main_playback_engine is not None:
-                    self._main_playback_engine.stop(self._main_playback_pad_index)
+                    self._stop_main_engine_voice()
                 self._main_playback_state = "stopped"
                 self._main_playback_timer.stop()
                 self._main_playback_paused_position_ms = 0
@@ -1162,6 +1233,8 @@ class MainWindowPlaybackMixin:
         if self._using_main_playback_engine() and self._main_playback_engine is not None:
             engine_loop_enabled = self._playback_mode == "loop" or self._sample_pad_looping
             self._main_playback_engine.set_pad_loop(self._main_playback_pad_index, engine_loop_enabled)
+            if _sp_engine_mod.is_available():
+                self._sp_engine.set_pad_loop(self._main_playback_pad_index, engine_loop_enabled)
 
     def _should_use_native_looping(self) -> bool:
         """True when Qt should handle looping internally (no seek gap between iterations)."""

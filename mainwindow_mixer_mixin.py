@@ -8,6 +8,8 @@ from app_helpers import (
     _has_qt_multimedia,
     coerce_volume_percent as _coerce_volume_percent,
 )
+from app_settings import write_bool
+from broadcast_mix_window import BroadcastMixWindow
 import sample_pad_audio_engine as _sp_engine_mod
 
 
@@ -33,6 +35,7 @@ class MainWindowMixerMixin:
         if self._broadcast_audio_output is not None:
             self._broadcast_audio_output.setMuted(muted)
         self._apply_active_volume()
+        self._apply_main_broadcast_mirror_mute()
         self._refresh_mute_button_state()
 
     def _on_mute_clicked(self) -> None:
@@ -83,7 +86,13 @@ class MainWindowMixerMixin:
         self._sync_sample_pad_engine_gain()
 
     def _sync_sample_pad_engine_gain(self) -> None:
-        if not _sp_engine_mod.is_available() or self._sample_pads_window is None:
+        if not _sp_engine_mod.is_available():
+            return
+        # The broadcast engine's jingle level is the Broadcast Mix "Jingles"
+        # level, independent of the local Live/Preview volume, so turning your
+        # headphones down doesn't change what Discord/OBS hear.
+        self._apply_broadcast_mix_gains()
+        if self._sample_pads_window is None:
             return
         mode_is_live = bool(self._sample_pads_window.is_live_mode)
         mode_percent = self._live_volume_percent if mode_is_live else self._preview_volume_percent
@@ -91,10 +100,110 @@ class MainWindowMixerMixin:
             self._sp_monitor_engine.set_master_gain(mode_percent / 100.0)
         except Exception:
             pass
+
+    # ------------------------------------------------------------------
+    # Broadcast mix (microphone + jingles sent to the Broadcast Device)
+    # ------------------------------------------------------------------
+
+    def _broadcast_mic_gain(self) -> float:
+        return 0.0 if self._broadcast_mic_muted else self._microphone_gain_percent / 100.0
+
+    def _apply_broadcast_mix_gains(self) -> None:
+        if not _sp_engine_mod.is_available():
+            return
         try:
-            self._sp_engine.set_master_gain(self._live_volume_percent / 100.0)
+            self._sp_engine.set_input_gain(self._broadcast_mic_gain())
+            self._sp_engine.set_master_gain(self._broadcast_jingle_percent / 100.0)
         except Exception:
             pass
+
+    def _has_separate_broadcast_route(self) -> bool:
+        broadcast = self._broadcast_output_device.strip()
+        return bool(broadcast) and self._normalize_device_key(broadcast) != self._normalize_device_key(
+            self._output_device
+        )
+
+    def broadcast_mix_state(self) -> dict[str, object]:
+        """Snapshot for the Broadcast Mix window."""
+        available = _sp_engine_mod.is_available()
+        mic_level = 0.0
+        output_level = 0.0
+        engine_input = ""
+        if available:
+            try:
+                left, right = self._sp_engine.input_meter_levels()
+                mic_level = min(1.0, max(float(left), float(right)) * self._broadcast_mic_gain())
+                out_left, out_right = self._sp_engine.output_meter_levels()
+                output_level = min(1.0, max(float(out_left), float(out_right)))
+                engine_input = self._sp_engine.input_device_name()
+            except Exception:
+                pass
+        return {
+            "backend_available": available,
+            "mixer_enabled": self._mixer_enabled,
+            "mic_gain_percent": self._microphone_gain_percent,
+            "mic_muted": self._broadcast_mic_muted,
+            "jingle_percent": self._broadcast_jingle_percent,
+            "microphone_device": self._resolved_microphone_input_device(),
+            "engine_input_device": engine_input,
+            "live_device": self._output_device,
+            "broadcast_device": self._broadcast_output_device,
+            "separate_broadcast_route": self._has_separate_broadcast_route(),
+            "preview_mode": bool(self._is_preview_mode and self._can_use_preview_mode()),
+            "mic_level": mic_level,
+            "output_level": output_level,
+        }
+
+    def set_broadcast_mic_gain_percent(self, value: int) -> None:
+        self._microphone_gain_percent = max(0, min(200, int(value)))
+        self._settings.setValue("options/microphoneGainPercent", self._microphone_gain_percent)
+        self._apply_broadcast_mix_gains()
+
+    def set_broadcast_jingle_percent(self, value: int) -> None:
+        self._broadcast_jingle_percent = _coerce_volume_percent(value)
+        self._settings.setValue("options/broadcastJinglePercent", self._broadcast_jingle_percent)
+        self._apply_broadcast_mix_gains()
+
+    def set_broadcast_mic_muted(self, muted: bool) -> None:
+        self._broadcast_mic_muted = bool(muted)
+        self._apply_broadcast_mix_gains()
+        self._status.showMessage(
+            "Microphone muted in the broadcast mix."
+            if self._broadcast_mic_muted
+            else "Microphone live in the broadcast mix."
+        )
+
+    def set_broadcast_mixer_enabled(self, enabled: bool) -> None:
+        self._mixer_enabled = bool(enabled)
+        write_bool(self._settings, "options/mixerEnabled", self._mixer_enabled)
+        if _sp_engine_mod.is_available():
+            self._sp_engine.set_mixer_enabled(self._mixer_enabled)
+        self._apply_broadcast_mix_gains()
+        self._apply_mixer_input_device(notify_errors=True)
+        if not self._mixer_enabled:
+            self._status.showMessage("Mixer off: microphone is no longer sent to the Broadcast Device.")
+        elif _sp_engine_mod.is_available() and self._sp_engine.input_device_name():
+            self._status.showMessage("Mixer on: microphone is mixed into the Broadcast Device.")
+
+    def set_broadcast_output_device(self, device_name: str) -> None:
+        """Point the broadcast route at *device_name* (e.g. a detected VB-CABLE)."""
+        self._broadcast_output_device = device_name.strip()
+        self._settings.setValue("options/broadcastOutputDevice", self._broadcast_output_device)
+        self._apply_output_device()
+        self._resync_main_broadcast_mirror()
+        self._status.showMessage(f"Broadcast Device set to: {self._broadcast_output_device}")
+
+    def _on_open_broadcast_mix(self) -> None:
+        if self._broadcast_mix_window is None:
+            self._broadcast_mix_window = BroadcastMixWindow(self, parent=self)
+        self._broadcast_mix_window.refresh_from_controller()
+        self._broadcast_mix_window.show()
+        self._broadcast_mix_window.raise_()
+        self._broadcast_mix_window.activateWindow()
+
+    def _refresh_broadcast_mix_window(self) -> None:
+        if self._broadcast_mix_window is not None:
+            self._broadcast_mix_window.refresh_from_controller()
 
     def _apply_active_volume(self) -> None:
         if self._audio_output is None:
@@ -391,10 +500,14 @@ class MainWindowMixerMixin:
         self._refresh_volume_controls()
         if self._using_main_playback_engine():
             self._apply_main_playback_output_route()
+            # Preview stays private; switching to Live sends the playing main
+            # jingle to the Broadcast Device too.
+            self._resync_main_broadcast_mirror()
         else:
             self._apply_output_device()
         if self._sample_pads_window is not None:
             self._sample_pads_window.refresh_mode_volume_controls()
+        self._refresh_broadcast_mix_window()
 
 
 if __name__ == "__main__":

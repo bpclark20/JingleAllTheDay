@@ -1,3 +1,10 @@
+## Unreleased
+- Windows virtual audio mixer: mix your microphone and jingles into a VB-CABLE virtual device that Discord/OBS can use as a single input, the same way the Linux null-sink setup works. Help > Audio Diagnostics has Windows setup steps and links.
+- New Broadcast Mix window (button next to Show Sample Pads): Microphone and Jingles level sliders, a Mute Mic button, live level meters, and a one-click "Use CABLE Input as Broadcast Device" button when VB-CABLE is installed. Options also has a new Jingle Mix slider.
+- Jingle level in the broadcast mix is now independent of Live Vol, so turning your headphones down no longer changes what Discord hears.
+- Fixed main-list jingles not reaching the Broadcast Device (only sample pads did) when it differs from the Live Device. They are now mixed with the microphone in Live mode; Preview mode is never broadcast.
+- Fixed microphone delay slowly building up during long mixer sessions.
+
 ## 2.0.5.102926
 - Closing the application while connected to the remote server is now nearly instant (previously up to a 5 second delay).
 - The desktop app now tells the remote server when it is going offline on purpose (closing, disconnecting, reconnecting or testing the connection). The remote web app's offline banner now distinguishes an intentional shutdown from a lost connection.
