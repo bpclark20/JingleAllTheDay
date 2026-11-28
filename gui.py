@@ -38,6 +38,7 @@ from mainwindow_cache_backup_mixin import MainWindowCacheBackupMixin
 from mainwindow_file_edit_mixin import MainWindowFileEditMixin
 from mainwindow_hotkeys_mixin import MainWindowHotkeysMixin
 from mainwindow_library_mixin import MainWindowLibraryMixin
+from mainwindow_library_transfer_mixin import MainWindowLibraryTransferMixin
 from mainwindow_menu_mixin import MainWindowMenuMixin
 from mainwindow_mixer_mixin import MainWindowMixerMixin
 from mainwindow_playback_mixin import MainWindowPlaybackMixin
@@ -127,6 +128,7 @@ class MainWindow(
     MainWindowFileEditMixin,
     MainWindowToolsMixin,
     MainWindowLibraryMixin,
+    MainWindowLibraryTransferMixin,
     QMainWindow,
 ):
     _sample_pad_hotkey_requested = pyqtSignal(int)

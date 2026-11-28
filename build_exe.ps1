@@ -1,5 +1,9 @@
 param(
-    [string]$OutRoot = "$env:LOCALAPPDATA\JingleAllTheDay\pyinstaller"
+    [string]$OutRoot = "$env:LOCALAPPDATA\JingleAllTheDay\pyinstaller",
+    # Where the finished app (JingleAllTheDay.exe + _internal) goes. Default: <OutRoot>\dist
+    [string]$DistPath = "",
+    # PyInstaller's intermediate work folder. Default: <OutRoot>\build
+    [string]$WorkPath = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -16,8 +20,12 @@ if (-not (Test-Path $SpecPath)) {
     throw "Spec file not found: $SpecPath"
 }
 
-$DistPath = Join-Path $OutRoot "dist"
-$WorkPath = Join-Path $OutRoot "build"
+if ([string]::IsNullOrWhiteSpace($DistPath)) {
+    $DistPath = Join-Path $OutRoot "dist"
+}
+if ([string]::IsNullOrWhiteSpace($WorkPath)) {
+    $WorkPath = Join-Path $OutRoot "build"
+}
 
 New-Item -ItemType Directory -Force -Path $DistPath | Out-Null
 New-Item -ItemType Directory -Force -Path $WorkPath | Out-Null

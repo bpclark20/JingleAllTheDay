@@ -2,7 +2,24 @@
 
 This file is the dedicated reference for controlling build inputs and outputs.
 
-## Quick Start (Default Paths)
+## Quick Start (One Step)
+
+Build the app and package the installer with one command:
+
+```powershell
+.\build.ps1 -OutputDir "D:\releases\JATD"
+```
+
+Result:
+- `D:\releases\JATD\build`: the app (`JingleAllTheDay.exe` + `_internal`), emptied first on every run
+- `D:\releases\JATD\installer`: `JingleAllTheDay-Setup-<version>.exe`
+
+PyInstaller's intermediate files go to `%TEMP%\JingleAllTheDay-pyinstaller-work`.
+Pass `-AppVersion "x.y.z"` to override the version read from `app.py`.
+`build.ps1` just runs the two scripts below in order. You can still run them
+separately; `build_exe.ps1` also accepts `-DistPath` and `-WorkPath`.
+
+## Two Steps (Default Paths)
 
 1. Build the app bundle:
 

@@ -178,8 +178,18 @@ class LibraryStore:
 
     def import_from(self, source: Path) -> None:
         payload = json.loads(source.read_text(encoding="utf-8"))
+        self.replace_with_payload(payload)
+
+    def replace_with_payload(self, payload: dict[str, Any]) -> None:
+        """Replace every entry with *payload* ({"meta": ..., "items": {path: entry}})."""
         self._entries, self._meta, sanitized_count = self._entries_from_payload(payload)
         self._last_reserved_tag_sanitized_count = sanitized_count
+
+    def meta_snapshot(self) -> dict[str, Any]:
+        return dict(self._meta)
+
+    def entry_count(self) -> int:
+        return len(self._entries)
 
     def last_reserved_tag_sanitized_count(self) -> int:
         return max(0, int(self._last_reserved_tag_sanitized_count))

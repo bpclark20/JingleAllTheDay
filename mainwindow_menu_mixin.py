@@ -18,6 +18,17 @@ class MainWindowMenuMixin:
 
         file_menu.addSeparator()
 
+        export_bundle_action = QAction("Export Library Bundle (Jingles + Tags)...", self)
+        export_bundle_action.setToolTip("Copy every jingle and the tag database into one .zip for another machine")
+        export_bundle_action.triggered.connect(self._on_file_export_library_bundle)
+        file_menu.addAction(export_bundle_action)
+
+        import_bundle_action = QAction("Import Library Bundle...", self)
+        import_bundle_action.triggered.connect(self._on_file_import_library_bundle)
+        file_menu.addAction(import_bundle_action)
+
+        file_menu.addSeparator()
+
         rescan_action = QAction("Rescan", self)
         rescan_action.triggered.connect(self._rescan_library)
         file_menu.addAction(rescan_action)
