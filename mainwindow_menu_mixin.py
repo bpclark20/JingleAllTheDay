@@ -109,6 +109,12 @@ class MainWindowMenuMixin:
         self._appearance_action_group.addAction(self._appearance_action_dark)
         appearance_menu.addAction(self._appearance_action_dark)
 
+        appearance_menu.addSeparator()
+        appearance_options_action = QAction("Appearance Options...", self)
+        appearance_options_action.setToolTip("Customize window and button colors")
+        appearance_options_action.triggered.connect(self._on_open_appearance_options)
+        appearance_menu.addAction(appearance_options_action)
+
         self._refresh_appearance_action_checks()
 
         edit_shortcuts_action = QAction("Edit Keyboard Shortcuts...", self)

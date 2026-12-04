@@ -6,6 +6,12 @@ from typing import Any
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication
 
+from theme_colors import (
+    ThemeSettings,
+    save_theme as _save_theme,
+    set_active_theme as _set_active_theme,
+    windows_accent_color as _windows_accent_color,
+)
 from app_helpers import (
     APPEARANCE_MODE_DARK,
     APPEARANCE_MODE_LIGHT,
@@ -41,7 +47,11 @@ class MainWindowAppearanceMixin:
         app = QApplication.instance()
         if app is None:
             return
-        self._appearance_effective_mode = _apply_app_appearance_mode(app, self._appearance_mode)
+        self._appearance_effective_mode = _apply_app_appearance_mode(
+            app, self._appearance_mode, self._theme
+        )
+        self._applied_accent_name = self._current_accent_name()
+        self._refresh_button_theme()
         use_dark_titlebar = self._appearance_effective_mode == APPEARANCE_MODE_DARK
         for widget in app.topLevelWidgets():
             try:
@@ -126,11 +136,60 @@ class MainWindowAppearanceMixin:
 
     def _refresh_system_appearance_fallback(self) -> None:
         # Runs on every WindowActivate; must be cheap when nothing changed.
-        if self._appearance_mode != APPEARANCE_MODE_SYSTEM:
-            return
-        if not self._system_appearance_changed():
-            return
+        mode_changed = (
+            self._appearance_mode == APPEARANCE_MODE_SYSTEM and self._system_appearance_changed()
+        )
+        if mode_changed or self._windows_accent_changed():
+            self._apply_current_appearance_mode()
+
+    # ------------------------------------------------------------------
+    # Theme colors (Windows accent, Appearance Options)
+    # ------------------------------------------------------------------
+
+    def _current_accent_name(self) -> str:
+        """The Windows accent in effect for the current mode, or "" when not followed."""
+        if not self._theme.follow_windows_accent:
+            return ""
+        accent = _windows_accent_color(self._appearance_effective_mode == APPEARANCE_MODE_DARK)
+        return accent.name() if accent is not None else ""
+
+    def _windows_accent_changed(self) -> bool:
+        # A registry read on Windows; always False elsewhere (accent is None).
+        if not self._theme.follow_windows_accent:
+            return False
+        return self._current_accent_name() != getattr(self, "_applied_accent_name", "")
+
+    def _refresh_button_theme(self) -> None:
+        """Re-style every themed button and the Output strip from ``self._theme``."""
+        if not hasattr(self, "_status"):
+            return  # Still constructing; buttons style themselves as they are built.
+        self._set_play_button_state(getattr(self, "_play_button_state", "stopped"))
+        self._stop_btn.setStyleSheet(self._theme.button_style("stop"))
+        self._refresh_mute_button_state()
+        self._refresh_playback_mode_button()
+        self._set_mode_button_visual()
+        self._output_strip.apply_theme(self._theme.window_colors(self._appearance_effective_mode))
+
+    def theme_settings(self) -> ThemeSettings:
+        return self._theme
+
+    def _apply_theme_settings(self, theme: ThemeSettings) -> None:
+        self._theme = theme.copy()
+        _set_active_theme(self._theme)
+        _save_theme(self._settings, self._theme)
         self._apply_current_appearance_mode()
+        self._status.showMessage("Appearance options saved.")
+
+    def _on_open_appearance_options(self) -> None:
+        from appearance_dialog import AppearanceOptionsDialog
+
+        dialog = AppearanceOptionsDialog(
+            self._theme,
+            self._appearance_effective_mode,
+            on_apply=self._apply_theme_settings,
+            parent=self,
+        )
+        dialog.exec()
 
 
 if __name__ == "__main__":

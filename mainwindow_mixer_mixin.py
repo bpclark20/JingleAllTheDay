@@ -17,16 +17,12 @@ class MainWindowMixerMixin:
     def _refresh_mute_button_state(self) -> None:
         if self._is_muted:
             self._mute_btn.setText("Unmute")
-            self._mute_btn.setStyleSheet(
-                "QPushButton { background-color: #546e7a; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #607d8b; }"
-            )
+            self._mute_btn.setToolTip("Output is muted. Click to unmute.")
+            self._mute_btn.setStyleSheet(self._theme.button_style("mute_on"))
         else:
             self._mute_btn.setText("Mute")
-            self._mute_btn.setStyleSheet(
-                "QPushButton { background-color: #455a64; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #546e7a; }"
-            )
+            self._mute_btn.setToolTip("Mute the main output.")
+            self._mute_btn.setStyleSheet(self._theme.button_style("mute_off"))
 
     def _set_muted(self, muted: bool) -> None:
         self._is_muted = muted
@@ -465,18 +461,12 @@ class MainWindowMixerMixin:
 
     def _set_mode_button_visual(self) -> None:
         if self._is_preview_mode:
-            self._mode_btn.setText("Mode: Preview")
-            self._mode_btn.setStyleSheet(
-                "QPushButton { background-color: #1565c0; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #1976d2; }"
-            )
+            self._mode_btn.setText("Preview")
+            self._mode_btn.setStyleSheet(self._theme.button_style("mode_preview"))
             self._set_mode_live_breathing(False)
         else:
-            self._mode_btn.setText("Mode: Live")
-            self._mode_btn.setStyleSheet(
-                "QPushButton { background-color: #b71c1c; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #c62828; }"
-            )
+            self._mode_btn.setText("Live")
+            self._mode_btn.setStyleSheet(self._theme.button_style("mode_live"))
             self._set_mode_live_breathing(self._mode_btn.isEnabled())
 
     def _on_mode_toggled(self, checked: bool) -> None:

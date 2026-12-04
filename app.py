@@ -17,6 +17,7 @@ from app_helpers import (
     coerce_appearance_mode as _coerce_appearance_mode,
 )
 from gui import MainWindow
+from theme_colors import load_theme as _load_theme
 from PyQt6.QtCore import QSettings, QStandardPaths
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QApplication, QMessageBox
@@ -197,7 +198,7 @@ def main() -> None:
     configured_appearance_mode = _coerce_appearance_mode(
         settings.value("options/appearanceMode", "system")
     )
-    _apply_app_appearance_mode(app, configured_appearance_mode)
+    _apply_app_appearance_mode(app, configured_appearance_mode, _load_theme(settings))
 
     icon_path = _HERE / "icon.png"
     if icon_path.exists():

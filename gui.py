@@ -48,7 +48,9 @@ from mainwindow_server_mixin import MainWindowServerMixin
 from mainwindow_shortcuts_mixin import MainWindowShortcutsMixin
 from mainwindow_table_mixin import MainWindowTableMixin
 from mainwindow_tools_mixin import MainWindowToolsMixin
+from main_output_strip import MainOutputStrip
 from models_store import JingleRecord, LibraryStore
+from theme_colors import load_theme as _load_theme, set_active_theme as _set_active_theme
 
 from widgets import DeselectableTableWidget
 # Import SamplePadsWindow for sample pad feature
@@ -157,6 +159,9 @@ class MainWindow(
             self._settings.value("options/appearanceMode", APPEARANCE_MODE_SYSTEM)
         )
         self._appearance_effective_mode = APPEARANCE_MODE_LIGHT
+        self._theme = _load_theme(self._settings)
+        _set_active_theme(self._theme)
+        self._applied_accent_name = ""
         self._playlists_last_playlist_path = str(
             self._settings.value("playlists/lastPlaylistPath", "")
         ).strip()
@@ -329,7 +334,10 @@ class MainWindow(
                     color_scheme_changed.connect(self._on_system_color_scheme_changed)
                 except Exception:
                     pass
-            self._appearance_effective_mode = _apply_app_appearance_mode(app, self._appearance_mode)
+            self._appearance_effective_mode = _apply_app_appearance_mode(
+                app, self._appearance_mode, self._theme
+            )
+            self._applied_accent_name = self._current_accent_name()
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
         root.setContentsMargins(8, 8, 8, 8)
@@ -451,7 +459,23 @@ class MainWindow(
         self._table.setColumnWidth(2, 160)
         self._table.itemSelectionChanged.connect(self._on_table_selection_changed)
         self._table.itemDoubleClicked.connect(self._on_table_item_double_clicked)
-        root.addWidget(self._table, 1)
+
+        # Output channel strip beside the table: fader, stereo meter, Live/Preview, Mute.
+        self._output_strip = MainOutputStrip(self._main_output_meter_levels)
+        self._volume_slider = self._output_strip.volume_slider
+        self._volume_slider.valueChanged.connect(self._on_volume_slider_changed)
+        self._volume_mode_label = self._output_strip.mode_label
+        self._volume_value_label = self._output_strip.value_label
+        self._mode_btn = self._output_strip.mode_button
+        self._mode_btn.toggled.connect(self._on_mode_toggled)
+        self._mute_btn = self._output_strip.mute_button
+        self._mute_btn.clicked.connect(self._on_mute_clicked)
+
+        table_row = QHBoxLayout()
+        table_row.setSpacing(8)
+        table_row.addWidget(self._table, 1)
+        table_row.addWidget(self._output_strip, 0)
+        root.addLayout(table_row, 1)
 
         playback_row = QHBoxLayout()
         self._play_btn = QPushButton("Play Selected")
@@ -462,17 +486,10 @@ class MainWindow(
 
         self._stop_btn = QPushButton("Stop")
         self._stop_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._stop_btn.setStyleSheet(
-            "QPushButton { background-color: #c62828; color: white; font-weight: bold; }"
-            "QPushButton:hover { background-color: #d32f2f; }"
-        )
+        self._stop_btn.setStyleSheet(self._theme.button_style("stop"))
         self._stop_btn.clicked.connect(self._on_stop_clicked)
         playback_row.addWidget(self._stop_btn)
 
-        self._mute_btn = QPushButton("Mute")
-        self._mute_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._mute_btn.clicked.connect(self._on_mute_clicked)
-        playback_row.addWidget(self._mute_btn)
         self._refresh_mute_button_state()
 
         self._loop_btn = QPushButton("Loop Off")
@@ -481,11 +498,6 @@ class MainWindow(
         playback_row.addWidget(self._loop_btn)
         self._refresh_playback_mode_button()
 
-        self._mode_btn = QPushButton("Mode: Live")
-        self._mode_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._mode_btn.setCheckable(True)
-        self._mode_btn.toggled.connect(self._on_mode_toggled)
-        playback_row.addWidget(self._mode_btn)
         self._refresh_mode_toggle_state(notify_if_disabled=False)
 
         self._position_slider = QSlider(Qt.Orientation.Horizontal)
@@ -498,22 +510,6 @@ class MainWindow(
         self._time_label = QLabel("00:00 / 00:00")
         self._time_label.setFixedWidth(110)
         playback_row.addWidget(self._time_label)
-
-        self._volume_mode_label = QLabel("Live Vol")
-        self._volume_mode_label.setFixedWidth(70)
-        playback_row.addWidget(self._volume_mode_label)
-
-        self._volume_slider = QSlider(Qt.Orientation.Horizontal)
-        self._volume_slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._volume_slider.setRange(0, 100)
-        self._volume_slider.setPageStep(5)
-        self._volume_slider.setFixedWidth(140)
-        self._volume_slider.valueChanged.connect(self._on_volume_slider_changed)
-        playback_row.addWidget(self._volume_slider)
-
-        self._volume_value_label = QLabel("100%")
-        self._volume_value_label.setFixedWidth(44)
-        playback_row.addWidget(self._volume_value_label)
 
         # --- Sample Pads Feature ---
         self._sample_pads_window = None
@@ -532,6 +528,7 @@ class MainWindow(
         playback_row.addWidget(self._broadcast_mix_btn)
 
         self._refresh_volume_controls()
+        self._output_strip.apply_theme(self._theme.window_colors(self._appearance_effective_mode))
         root.addLayout(playback_row)
 
         self._status = QStatusBar(self)
@@ -578,9 +575,8 @@ class MainWindow(
                 self._table,
                 self._play_btn,
                 self._stop_btn,
-                self._mute_btn,
                 self._loop_btn,
-                self._mode_btn,
+                self._output_strip,
                 self._bulk_category_edit,
                 self._bulk_mode_combo,
                 self._apply_selected_btn,

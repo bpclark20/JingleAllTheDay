@@ -11,6 +11,20 @@ _METER_DB_TOP_SPLIT = -20.0
 _METER_TOP_PORTION = 0.62
 
 
+METER_WARN_COLOR = "#ffd54f"
+METER_CLIP_COLOR = "#ef5350"
+
+
+def meter_color_for_level(level: float, base_color: str) -> str:
+    """Bar color for a normalized level: base, then yellow at 70%, red at 90%."""
+    value = int(round(max(0.0, min(1.0, float(level))) * 100.0))
+    if value >= 90:
+        return METER_CLIP_COLOR
+    if value >= 70:
+        return METER_WARN_COLOR
+    return base_color
+
+
 def _meter_ratio_for_db(db_value: float) -> float:
     """Map dB to a vertical ratio with expanded upper-range resolution."""
     db = max(_METER_DB_FLOOR, min(0.0, float(db_value)))
@@ -28,6 +42,15 @@ class DbScaleWidget(QtWidgets.QWidget):
         super().__init__(parent)
         self.setFixedWidth(28)
         self.setFixedHeight(strip_height)
+        self._major_color = QtGui.QColor("#90a4ae")
+        self._minor_color = QtGui.QColor("#607d8b")
+        self._text_color = QtGui.QColor("#90a4ae")
+
+    def set_colors(self, major: QtGui.QColor, minor: QtGui.QColor, text: QtGui.QColor) -> None:
+        self._major_color = QtGui.QColor(major)
+        self._minor_color = QtGui.QColor(minor)
+        self._text_color = QtGui.QColor(text)
+        self.update()
 
     def set_strip_height(self, strip_height: int) -> None:
         self.setFixedHeight(max(80, int(strip_height)))
@@ -73,9 +96,9 @@ class DbScaleWidget(QtWidgets.QWidget):
                 minor_ticks.append(top_db + (bottom_db - top_db) * 0.25)
                 minor_ticks.append(top_db + (bottom_db - top_db) * 0.75)
 
-        major_pen = QtGui.QPen(QtGui.QColor("#90a4ae"))
-        minor_pen = QtGui.QPen(QtGui.QColor("#607d8b"))
-        text_pen = QtGui.QPen(QtGui.QColor("#90a4ae"))
+        major_pen = QtGui.QPen(self._major_color)
+        minor_pen = QtGui.QPen(self._minor_color)
+        text_pen = QtGui.QPen(self._text_color)
 
         painter.setPen(minor_pen)
         for tick in minor_ticks:

@@ -1178,21 +1178,15 @@ class MainWindowPlaybackMixin:
     def _refresh_playback_mode_button(self) -> None:
         if self._playback_mode == "loop":
             self._loop_btn.setText("Loop On")
-            self._loop_btn.setStyleSheet(
-                "QPushButton { background-color: #0d47a1; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #1565c0; }"
-            )
+            self._loop_btn.setStyleSheet(self._theme.button_style("loop_on"))
             self._set_loop_breathing(self._loop_btn.isEnabled())
         elif self._playback_mode == "continuous":
             self._loop_btn.setText("Continuous")
-            self._loop_btn.setStyleSheet(
-                "QPushButton { background-color: #ef6c00; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #fb8c00; }"
-            )
+            self._loop_btn.setStyleSheet(self._theme.button_style("loop_continuous"))
             self._set_loop_breathing(self._loop_btn.isEnabled())
         else:
             self._loop_btn.setText("Loop Off")
-            self._loop_btn.setStyleSheet("")
+            self._loop_btn.setStyleSheet(self._theme.button_style("loop_off"))
             self._set_loop_breathing(False)
 
     def _on_loop_clicked(self) -> None:
@@ -1268,26 +1262,18 @@ class MainWindowPlaybackMixin:
                 self._broadcast_player.setLoops(1)
 
     def _set_play_button_state(self, state: str) -> None:
+        self._play_button_state = state
         if state == "playing":
             self._play_btn.setText("Pause")
-            self._play_btn.setStyleSheet(
-                "QPushButton { background-color: #f57c00; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #e65100; }"
-            )
+            self._play_btn.setStyleSheet(self._theme.button_style("play_playing"))
             self._set_play_stop_breathing(self._play_btn.isEnabled())
         elif state == "paused":
             self._play_btn.setText("Resume")
-            self._play_btn.setStyleSheet(
-                "QPushButton { background-color: #1565c0; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #0d47a1; }"
-            )
+            self._play_btn.setStyleSheet(self._theme.button_style("play_paused"))
             self._set_play_stop_breathing(False)
         else:
             self._play_btn.setText("Play Selected")
-            self._play_btn.setStyleSheet(
-                "QPushButton { background-color: #2e7d32; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #388e3c; }"
-            )
+            self._play_btn.setStyleSheet(self._theme.button_style("play_stopped"))
             self._set_play_stop_breathing(False)
 
 

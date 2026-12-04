@@ -9,7 +9,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from app_helpers import chip_palette_for_tag_seed as _chip_palette_for_tag_seed
 from app_helpers import coerce_volume_percent as _coerce_volume_percent
 from mixer_strip_builder import CHANNEL_STYLESHEET, create_channel_strip
-from mixer_widgets import DbScaleWidget, PeakMeterWidget
+from mixer_widgets import DbScaleWidget, PeakMeterWidget, meter_color_for_level
 
 _PAD_MODES = ("one_shot", "loop", "release_os", "release_l")
 _PAD_MODE_LABELS = {
@@ -885,41 +885,18 @@ class SamplePadMixerDialog(QtWidgets.QDialog):
             return
         is_live_mode = bool(self._output_mode_btn.isChecked())
         level_left, level_right = self._pads_window.output_meter_levels(is_live_mode)
-
-        left_meter_value = int(round(level_left * 100.0))
         self._output_meter_left_bar.set_level(level_left)
-        if left_meter_value >= 90:
-            left_color = "#ef5350"
-        elif left_meter_value >= 70:
-            left_color = "#ffd54f"
-        else:
-            left_color = "#42a5f5"
-        self._output_meter_left_bar.set_bar_color(left_color)
-
-        right_meter_value = int(round(level_right * 100.0))
+        self._output_meter_left_bar.set_bar_color(meter_color_for_level(level_left, "#42a5f5"))
         self._output_meter_right_bar.set_level(level_right)
-        if right_meter_value >= 90:
-            right_color = "#ef5350"
-        elif right_meter_value >= 70:
-            right_color = "#ffd54f"
-        else:
-            right_color = "#90caf9"
-        self._output_meter_right_bar.set_bar_color(right_color)
+        self._output_meter_right_bar.set_bar_color(meter_color_for_level(level_right, "#90caf9"))
 
     def _refresh_meters(self) -> None:
         levels = self._pads_window.sample_pad_meter_levels()
         board = self._pads_window.board_pads(self._pads_window.active_board_index)
         for slot_index, pad in enumerate(board):
             level = max(0.0, min(1.0, float(levels.get(pad.pad_index, 0.0))))
-            meter_value = int(round(level * 100.0))
             self._meter_bars[slot_index].set_level(level)
-            if meter_value >= 90:
-                color = "#ef5350"
-            elif meter_value >= 70:
-                color = "#ffd54f"
-            else:
-                color = "#26a69a"
-            self._meter_bars[slot_index].set_bar_color(color)
+            self._meter_bars[slot_index].set_bar_color(meter_color_for_level(level, "#26a69a"))
         self._refresh_output_meter()
 
     def showEvent(self, event: QtCore.QEvent | None) -> None:

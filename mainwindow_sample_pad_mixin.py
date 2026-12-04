@@ -398,6 +398,25 @@ class MainWindowSamplePadMixin:
             return False
         return self._sample_pad_mode_output_device_key(is_live_mode) == self._active_main_output_device_key()
 
+    def _main_output_meter_levels(self) -> tuple[float, float]:
+        """Levels for the main-window Output strip: the main jingle player's output."""
+        if self._is_muted:
+            return 0.0, 0.0
+        engine = self._main_playback_engine
+        if engine is not None:
+            if self._main_playback_state == "stopped":
+                return 0.0, 0.0
+            try:
+                left, right = engine.output_meter_levels()
+                return float(left), float(right)
+            except Exception:
+                return 0.0, 0.0
+        if not _has_qt_multimedia or self._player is None:
+            return 0.0, 0.0
+        if self._player.playbackState() != QMediaPlayer.PlaybackState.PlayingState:
+            return 0.0, 0.0
+        return self._main_window_playback_meter_levels()
+
     def _main_window_playback_meter_levels(self) -> tuple[float, float]:
         if self._player is None:
             return 0.0, 0.0

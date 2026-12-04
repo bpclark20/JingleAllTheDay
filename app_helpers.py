@@ -101,107 +101,104 @@ def resolved_appearance_mode(app: QApplication, configured_mode: str) -> str:
     return APPEARANCE_MODE_DARK if is_system_dark_mode(app) else APPEARANCE_MODE_LIGHT
 
 
-def _build_dark_palette() -> QPalette:
+def _build_palette(colors: dict[str, QColor]) -> QPalette:
+    """Build an application palette from resolved theme colors."""
+    from theme_colors import contrast_text, mix
+
+    window = colors["window"]
+    text = colors["text"]
+    base = colors["base"]
+    is_dark = _palette_luma(window) < 0.5
+    disabled_text = mix(text, window, 0.45)
     palette = QPalette()
-    palette.setColor(QPalette.ColorRole.Window, QColor(43, 43, 43))
-    palette.setColor(QPalette.ColorRole.WindowText, QColor(232, 232, 232))
-    palette.setColor(QPalette.ColorRole.Base, QColor(29, 29, 29))
-    palette.setColor(QPalette.ColorRole.AlternateBase, QColor(47, 47, 47))
-    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(60, 60, 60))
-    palette.setColor(QPalette.ColorRole.ToolTipText, QColor(232, 232, 232))
-    palette.setColor(QPalette.ColorRole.Text, QColor(232, 232, 232))
-    palette.setColor(QPalette.ColorRole.Button, QColor(56, 56, 56))
-    palette.setColor(QPalette.ColorRole.ButtonText, QColor(232, 232, 232))
-    palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(160, 160, 160))
-    palette.setColor(QPalette.ColorRole.BrightText, QColor(255, 86, 86))
-    palette.setColor(QPalette.ColorRole.Link, QColor(110, 170, 255))
-    palette.setColor(QPalette.ColorRole.Highlight, QColor(70, 120, 220))
-    palette.setColor(QPalette.ColorRole.HighlightedText, QColor(255, 255, 255))
-    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, QColor(140, 140, 140))
+    palette.setColor(QPalette.ColorRole.Window, window)
+    palette.setColor(QPalette.ColorRole.WindowText, text)
+    palette.setColor(QPalette.ColorRole.Base, base)
+    palette.setColor(QPalette.ColorRole.AlternateBase, colors["alternate_base"])
     palette.setColor(
-        QPalette.ColorGroup.Disabled,
-        QPalette.ColorRole.ButtonText,
-        QColor(140, 140, 140),
+        QPalette.ColorRole.ToolTipBase,
+        QColor(60, 60, 60) if is_dark else QColor(255, 255, 220),
     )
+    palette.setColor(
+        QPalette.ColorRole.ToolTipText,
+        QColor(232, 232, 232) if is_dark else QColor(25, 25, 25),
+    )
+    palette.setColor(QPalette.ColorRole.Text, text)
+    palette.setColor(QPalette.ColorRole.Button, colors["button"])
+    palette.setColor(QPalette.ColorRole.ButtonText, colors["button_text"])
+    palette.setColor(QPalette.ColorRole.PlaceholderText, mix(text, base, 0.4))
+    palette.setColor(
+        QPalette.ColorRole.BrightText,
+        QColor(255, 86, 86) if is_dark else QColor(180, 0, 0),
+    )
+    accent = colors["accent"]
+    palette.setColor(QPalette.ColorRole.Link, accent.lighter(130) if is_dark else accent)
+    palette.setColor(QPalette.ColorRole.Highlight, accent)
+    palette.setColor(QPalette.ColorRole.HighlightedText, contrast_text(accent))
+    accent_role = getattr(QPalette.ColorRole, "Accent", None)
+    if accent_role is not None:
+        palette.setColor(accent_role, accent)
+    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, disabled_text)
+    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.WindowText, disabled_text)
+    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.ButtonText, disabled_text)
     return palette
 
 
-def _build_light_palette() -> QPalette:
-    palette = QPalette()
-    palette.setColor(QPalette.ColorRole.Window, QColor(246, 246, 246))
-    palette.setColor(QPalette.ColorRole.WindowText, QColor(25, 25, 25))
-    palette.setColor(QPalette.ColorRole.Base, QColor(255, 255, 255))
-    palette.setColor(QPalette.ColorRole.AlternateBase, QColor(240, 240, 240))
-    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(255, 255, 220))
-    palette.setColor(QPalette.ColorRole.ToolTipText, QColor(25, 25, 25))
-    palette.setColor(QPalette.ColorRole.Text, QColor(25, 25, 25))
-    palette.setColor(QPalette.ColorRole.Button, QColor(239, 239, 239))
-    palette.setColor(QPalette.ColorRole.ButtonText, QColor(25, 25, 25))
-    palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(120, 120, 120))
-    palette.setColor(QPalette.ColorRole.BrightText, QColor(180, 0, 0))
-    palette.setColor(QPalette.ColorRole.Link, QColor(30, 90, 190))
-    palette.setColor(QPalette.ColorRole.Highlight, QColor(43, 121, 223))
-    palette.setColor(QPalette.ColorRole.HighlightedText, QColor(255, 255, 255))
-    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, QColor(130, 130, 130))
-    palette.setColor(
-        QPalette.ColorGroup.Disabled,
-        QPalette.ColorRole.ButtonText,
-        QColor(130, 130, 130),
-    )
-    return palette
+def _app_stylesheet(colors: dict[str, QColor]) -> str:
+    """App-wide stylesheet (menus, buttons, inputs, sliders) from resolved theme colors."""
+    from theme_colors import contrast_text, mix
 
+    window = colors["window"]
+    text = colors["text"]
+    base = colors["base"]
+    button = colors["button"]
+    button_text = colors["button_text"]
+    accent = colors["accent"]
+    accent_text = contrast_text(accent)
+    is_dark = _palette_luma(window) < 0.5
 
-def _light_menu_stylesheet() -> str:
+    def shift(color: QColor, amount: int) -> str:
+        return (color.lighter(100 + amount) if is_dark else color.darker(100 + amount)).name()
+
+    border = mix(button, text, 0.28).name()
+    disabled_bg = mix(button, window, 0.5).name()
+    disabled_fg = mix(button_text, window, 0.5).name()
+    disabled_border = mix(button, text, 0.14).name()
+    menubar_bg = window.name() if is_dark else window.darker(103).name()
+    menu_bg = shift(window, 4) if is_dark else base.name()
     return (
-        "QMenuBar { background-color: #f0f0f0; color: #1a1a1a; }"
-        "QMenuBar::item { background: transparent; color: #1a1a1a; }"
-        "QMenuBar::item:selected { background-color: #dcdcdc; }"
-        "QMenu { background-color: #ffffff; color: #1a1a1a; border: 1px solid #b9b9b9; }"
-        "QMenu::item:selected { background-color: #2b79df; color: #ffffff; }"
+        f"QMenuBar {{ background-color: {menubar_bg}; color: {text.name()}; }}"
+        f"QMenuBar::item {{ background: transparent; color: {text.name()}; }}"
+        f"QMenuBar::item:selected {{ background-color: {shift(window, 12)}; }}"
+        f"QMenu {{ background-color: {menu_bg}; color: {text.name()}; border: 1px solid {border}; }}"
+        f"QMenu::item:selected {{ background-color: {accent.name()}; color: {accent_text.name()}; }}"
         "QPushButton, QToolButton {"
-        " background-color: #efefef; color: #1a1a1a; border: 1px solid #b9b9b9;"
+        f" background-color: {button.name()}; color: {button_text.name()}; border: 1px solid {border};"
         "}"
-        "QPushButton:hover, QToolButton:hover { background-color: #e3e3e3; }"
-        "QPushButton:pressed, QToolButton:pressed { background-color: #d7d7d7; }"
+        f"QPushButton:hover, QToolButton:hover {{ background-color: {shift(button, 18 if is_dark else 5)}; }}"
+        f"QPushButton:pressed, QToolButton:pressed {{ background-color: {shift(button, 37 if is_dark else 10)}; }}"
+        f"QPushButton:focus, QToolButton:focus {{ border: 1px solid {accent.name()}; }}"
         "QPushButton:disabled, QToolButton:disabled {"
-        " background-color: #f1f1f1; color: #8d8d8d; border: 1px solid #d2d2d2;"
+        f" background-color: {disabled_bg}; color: {disabled_fg}; border: 1px solid {disabled_border};"
         "}"
         "QLineEdit, QComboBox, QAbstractSpinBox {"
-        " background-color: #ffffff; color: #1a1a1a; border: 1px solid #b9b9b9;"
-        " selection-background-color: #2b79df; selection-color: #ffffff;"
+        f" background-color: {base.name()}; color: {text.name()}; border: 1px solid {border};"
+        f" selection-background-color: {accent.name()}; selection-color: {accent_text.name()};"
+        "}"
+        "QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus {"
+        f" border: 1px solid {accent.name()};"
         "}"
         "QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled {"
-        " background-color: #efefef; color: #8a8a8a; border: 1px solid #c8c8c8;"
+        f" background-color: {disabled_bg}; color: {disabled_fg}; border: 1px solid {disabled_border};"
         "}"
-        "QLineEdit[placeholderText]:not(:focus) { color: #6f6f6f; }"
-        "QToolTip { background-color: #ffffdd; color: #1a1a1a; border: 1px solid #b9b9b9; }"
-    )
-
-
-def _dark_menu_stylesheet() -> str:
-    return (
-        "QMenuBar { background-color: #2b2b2b; color: #f2f2f2; }"
-        "QMenuBar::item { background: transparent; color: #f2f2f2; }"
-        "QMenuBar::item:selected { background-color: #3a3a3a; }"
-        "QMenu { background-color: #2f2f2f; color: #f2f2f2; border: 1px solid #555; }"
-        "QMenu::item:selected { background-color: #466fb8; color: #ffffff; }"
-        "QPushButton, QToolButton {"
-        " background-color: #3a3a3a; color: #f2f2f2; border: 1px solid #5a5a5a;"
-        "}"
-        "QPushButton:hover, QToolButton:hover { background-color: #454545; }"
-        "QPushButton:pressed, QToolButton:pressed { background-color: #505050; }"
-        "QPushButton:disabled, QToolButton:disabled {"
-        " background-color: #343434; color: #8f8f8f; border: 1px solid #4f4f4f;"
-        "}"
-        "QLineEdit, QComboBox, QAbstractSpinBox {"
-        " background-color: #2e2e2e; color: #f2f2f2; border: 1px solid #5a5a5a;"
-        " selection-background-color: #466fb8; selection-color: #ffffff;"
-        "}"
-        "QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled {"
-        " background-color: #353535; color: #8f8f8f; border: 1px solid #4f4f4f;"
-        "}"
-        "QLineEdit[placeholderText]:not(:focus) { color: #9c9c9c; }"
-        "QToolTip { background-color: #2f2f2f; color: #f2f2f2; border: 1px solid #555; }"
+        f"QLineEdit[placeholderText]:not(:focus) {{ color: {mix(text, base, 0.4).name()}; }}"
+        "QToolTip {"
+        + (
+            " background-color: #2f2f2f; color: #f2f2f2; border: 1px solid #555;"
+            if is_dark
+            else " background-color: #ffffdd; color: #1a1a1a; border: 1px solid #b9b9b9;"
+        )
+        + "}"
     )
 
 
@@ -256,15 +253,19 @@ def apply_windows_titlebar_theme(window: Any, use_dark_titlebar: bool) -> None:
         pass
 
 
-def apply_app_appearance_mode(app: QApplication, configured_mode: str) -> str:
+def apply_app_appearance_mode(app: QApplication, configured_mode: str, theme: Any = None) -> str:
+    """Apply palette + stylesheet for the resolved mode; *theme* is a ThemeSettings."""
+    from theme_colors import ThemeSettings
+
     effective_mode = resolved_appearance_mode(app, configured_mode)
-    if effective_mode == APPEARANCE_MODE_DARK:
-        app.setPalette(_build_dark_palette())
-        app.setStyleSheet(_dark_menu_stylesheet())
-        return APPEARANCE_MODE_DARK
-    app.setPalette(_build_light_palette())
-    app.setStyleSheet(_light_menu_stylesheet())
-    return APPEARANCE_MODE_LIGHT
+    if effective_mode != APPEARANCE_MODE_DARK:
+        effective_mode = APPEARANCE_MODE_LIGHT
+    if not isinstance(theme, ThemeSettings):
+        theme = ThemeSettings()
+    colors = theme.window_colors(effective_mode)
+    app.setPalette(_build_palette(colors))
+    app.setStyleSheet(_app_stylesheet(colors))
+    return effective_mode
 
 
 def ensure_qt_logging_rules() -> None:

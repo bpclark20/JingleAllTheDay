@@ -39,6 +39,7 @@ from sequencer_model import Sequence, SequenceTrack, TriggerEvent, SequenceStore
 from sequencer_engine import SequencerEngine, PlaybackState
 from sequencer_widgets import TimelineRuler, TimelineCanvas
 from waveform_cache import load_waveform_peaks
+from theme_colors import themed_button_style as _themed_button_style
 
 
 class SequencerWindow(QMainWindow):
@@ -412,19 +413,13 @@ class SequencerWindow(QMainWindow):
             self._mode_btn.setChecked(False)
             self._mode_btn.blockSignals(False)
             self._mode_btn.setText("Mode: Live")
-            self._mode_btn.setStyleSheet(
-                "QPushButton { background-color: #b71c1c; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #c62828; }"
-            )
+            self._mode_btn.setStyleSheet(_themed_button_style("mode_live"))
         else:
             self._mode_btn.blockSignals(True)
             self._mode_btn.setChecked(True)
             self._mode_btn.blockSignals(False)
             self._mode_btn.setText("Mode: Preview")
-            self._mode_btn.setStyleSheet(
-                "QPushButton { background-color: #1565c0; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #1976d2; }"
-            )
+            self._mode_btn.setStyleSheet(_themed_button_style("mode_preview"))
 
     def _on_pause(self) -> None:
         """Pause playback."""

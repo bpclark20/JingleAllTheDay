@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from theme_colors import themed_button_style as _themed_button_style
 
 _has_qt_multimedia = False
 try:
@@ -760,10 +761,7 @@ class JingleEditDialog(QDialog):
     def _set_mode_button_visual(self) -> None:
         if self._is_preview_mode:
             self._mode_btn.setText("Mode: Preview")
-            self._mode_btn.setStyleSheet(
-                "QPushButton { background-color: #1565c0; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #1976d2; }"
-            )
+            self._mode_btn.setStyleSheet(_themed_button_style("mode_preview"))
             self._set_button_breathing(
                 self._mode_btn,
                 "_mode_btn_breath_effect",
@@ -774,10 +772,7 @@ class JingleEditDialog(QDialog):
             )
         else:
             self._mode_btn.setText("Mode: Live")
-            self._mode_btn.setStyleSheet(
-                "QPushButton { background-color: #b71c1c; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #c62828; }"
-            )
+            self._mode_btn.setStyleSheet(_themed_button_style("mode_live"))
             self._set_button_breathing(
                 self._mode_btn,
                 "_mode_btn_breath_effect",
@@ -962,16 +957,10 @@ class JingleEditDialog(QDialog):
         )
         if is_playing:
             self._play_pause_btn.setText("Pause")
-            self._play_pause_btn.setStyleSheet(
-                "QPushButton { background-color: #f57c00; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #e65100; }"
-            )
+            self._play_pause_btn.setStyleSheet(_themed_button_style("play_playing"))
         else:
             self._play_pause_btn.setText("Play")
-            self._play_pause_btn.setStyleSheet(
-                "QPushButton { background-color: #2e7d32; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #388e3c; }"
-            )
+            self._play_pause_btn.setStyleSheet(_themed_button_style("play_stopped"))
         self._set_button_breathing(
             self._play_pause_btn,
             "_play_btn_breath_effect",
@@ -989,10 +978,7 @@ class JingleEditDialog(QDialog):
                 QMediaPlayer.PlaybackState.PausedState,
             )
         )
-        self._stop_btn.setStyleSheet(
-            "QPushButton { background-color: #c62828; color: white; font-weight: bold; }"
-            "QPushButton:hover { background-color: #d32f2f; }"
-        )
+        self._stop_btn.setStyleSheet(_themed_button_style("stop"))
         self._set_button_breathing(
             self._stop_btn,
             "_stop_btn_breath_effect",
@@ -1005,27 +991,18 @@ class JingleEditDialog(QDialog):
     def _refresh_mute_button(self) -> None:
         if self._is_muted:
             self._mute_btn.setText("Unmute")
-            self._mute_btn.setStyleSheet(
-                "QPushButton { background-color: #546e7a; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #607d8b; }"
-            )
+            self._mute_btn.setStyleSheet(_themed_button_style("mute_on"))
         else:
             self._mute_btn.setText("Mute")
-            self._mute_btn.setStyleSheet(
-                "QPushButton { background-color: #455a64; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #546e7a; }"
-            )
+            self._mute_btn.setStyleSheet(_themed_button_style("mute_off"))
 
     def _refresh_loop_button(self) -> None:
         if self._is_looping:
             self._loop_btn.setText("Loop On")
-            self._loop_btn.setStyleSheet(
-                "QPushButton { background-color: #0d47a1; color: white; font-weight: bold; }"
-                "QPushButton:hover { background-color: #1565c0; }"
-            )
+            self._loop_btn.setStyleSheet(_themed_button_style("loop_on"))
         else:
             self._loop_btn.setText("Loop Off")
-            self._loop_btn.setStyleSheet("")
+            self._loop_btn.setStyleSheet(_themed_button_style("loop_off"))
         self._set_button_breathing(
             self._loop_btn,
             "_loop_btn_breath_effect",
