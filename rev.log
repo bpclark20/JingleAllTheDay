@@ -1,3 +1,13 @@
+## 2.1.1.120326
+- Fixed a 1-3 second freeze when switching back to the app from another window. The app was re-applying its whole theme on every focus change; it now only does so when the Windows light/dark setting actually changed.
+- New right-click option on a jingle: "Show in File Explorer" opens the jingle's folder with the file selected.
+- Sample Pads: long jingle names now wrap onto multiple lines inside the pad instead of widening that pad's column, so all pads stay the same size. Hover a pad to see its full name.
+- Remote control: the web app's Loop button now updates when the loop mode is changed on the desktop (previously it could stay out of date until something else changed).
+- Remote control: when a web user is previewing locally, the Loop button now shows the host's mode if it differs, e.g. "Loop: Off (Host: Continuous)".
+- Remote control: the web app now reconnects and refreshes right away when a phone wakes up or the tab comes back into view, instead of showing stale status.
+- Fixed switching the loop mode to Off from the web app not always stopping a looping jingle at the end of its current play-through.
+- Remote server: added ISP failover instructions and an optional DuckDNS updater (jingleserver/README.md) so the web address follows a backup internet connection.
+
 ## 2.1.0.112726
 - Windows virtual audio mixer: mix your microphone and jingles into a VB-CABLE virtual device that Discord/OBS can use as a single input, the same way the Linux null-sink setup works. Help > Audio Diagnostics has Windows setup steps and links.
 - New Broadcast Mix window (button next to Show Sample Pads): Microphone and Jingles level sliders, a Mute Mic button, live level meters, and a one-click "Use CABLE Input as Broadcast Device" button when VB-CABLE is installed. Options also has a new Jingle Mix slider.

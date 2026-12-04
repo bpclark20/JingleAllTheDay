@@ -1206,6 +1206,15 @@ class MainWindowPlaybackMixin:
 
     def _apply_playback_mode_change(self) -> None:
         """Shared tail for any `_playback_mode` change (Loop button click or remote set)."""
+        try:
+            self._apply_playback_mode_change_impl()
+        finally:
+            # Remote webapp clients mirror loop_mode from the published status;
+            # without this a desktop Loop click is invisible to them until some
+            # unrelated event happens to republish.
+            self._publish_remote_state()
+
+    def _apply_playback_mode_change_impl(self) -> None:
         self._refresh_playback_mode_button()
         self._apply_player_loop_mode()
 
@@ -1213,11 +1222,10 @@ class MainWindowPlaybackMixin:
         # finishes and playback stops naturally.
         if self._playback_mode == "off":
             self._reset_continuous_queue()
-            return
 
         # If switching to continuous while playback is active, seed the queue
         # from the currently playing row so the next EndOfMedia can advance.
-        if (
+        elif (
             self._playback_mode == "continuous"
             and self._is_playback_active()
             and not self._continuous_queue

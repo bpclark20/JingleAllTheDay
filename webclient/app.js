@@ -500,6 +500,11 @@
       showStatus("Host switched to Preview - your session is back to local preview mode.", true);
     }
     lastHostIsLive = isLive;
+    // Always track the host's real loop/play state, even while local preview owns the
+    // Now Playing UI, so the controls are correct the moment this browser mirrors the host
+    // again (and the loop button can flag a host/local mismatch).
+    lastHostLoopMode = status.loop_mode || "off";
+    lastHostPlayState = status.state || "stopped";
 
     if (localPreviewActive) {
       // Local preview owns the Now Playing UI - the host's real status is ignored until it ends/stops.
@@ -516,10 +521,8 @@
     hostPlaying = (status.state || "stopped") === "playing";
     renderPlaybackPosition();
 
-    lastHostLoopMode = status.loop_mode || "off";
     renderLoopButton();
     renderModeButton();
-    lastHostPlayState = status.state || "stopped";
     renderPlayButton();
 
     highlightPlayingRow();
@@ -529,11 +532,22 @@
     return agentConnected && (currentRole === "admin" || guestLiveIntent);
   }
 
+  function loopModeLabel(mode) {
+    return mode === "loop" ? "On" : mode === "continuous" ? "Continuous" : "Off";
+  }
+
   function renderLoopButton() {
-    const mode = isMirroringHost() ? lastHostLoopMode : localLoopMode;
+    const mirroring = isMirroringHost();
+    const mode = mirroring ? lastHostLoopMode : localLoopMode;
     btnLoop.dataset.mode = mode;
-    btnLoop.textContent =
-      mode === "loop" ? "Loop: On" : mode === "continuous" ? "Loop: Continuous" : "Loop: Off";
+    let text = `Loop: ${loopModeLabel(mode)}`;
+    if (!mirroring && agentConnected && lastHostLoopMode !== mode) {
+      // This browser is in local-preview mode, so the button controls local playback only -
+      // but make it obvious when the jingle machine itself is in a different loop mode
+      // (e.g. a queue this user started is still running in Continuous on the host).
+      text += ` (Host: ${loopModeLabel(lastHostLoopMode)})`;
+    }
+    btnLoop.textContent = text;
   }
 
   function renderPlayButton() {
@@ -564,11 +578,56 @@
     });
   }
 
+  // The server pushes a status frame every 0.5s. Phones that sleep or background the tab
+  // can leave the socket "open" but dead without ever firing onclose, so the UI silently
+  // shows stale host state (e.g. the wrong loop mode). Track frame arrival and force a
+  // reconnect when the stream goes quiet or the page becomes visible again.
+  const STATUS_STALE_MS = 5000;
+  let lastStatusFrameAt = 0;
+
+  function restartStatusSocket() {
+    if (statusSocket) {
+      statusSocket.onclose = null;
+      statusSocket.onerror = null;
+      try {
+        statusSocket.close();
+      } catch (err) {
+        // already closed
+      }
+      statusSocket = null;
+    }
+    connectWebSocket();
+  }
+
+  function statusStreamIsStale() {
+    return statusSocket !== null && performance.now() - lastStatusFrameAt > STATUS_STALE_MS;
+  }
+
+  window.setInterval(() => {
+    if (document.visibilityState === "visible" && statusStreamIsStale()) {
+      restartStatusSocket();
+    }
+  }, 2000);
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible" || statusSocket === null) {
+      return;
+    }
+    // Fetch fresh status right away rather than waiting on the socket.
+    refreshStatusOnce();
+    if (statusStreamIsStale()) {
+      restartStatusSocket();
+    }
+  });
+
   function connectWebSocket() {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(`${protocol}//${window.location.host}/ws/status`);
     statusSocket = ws;
+    // Give the new connection a full stale window before the watchdog judges it.
+    lastStatusFrameAt = performance.now();
     ws.onmessage = (event) => {
+      lastStatusFrameAt = performance.now();
       try {
         applyStatus(JSON.parse(event.data));
       } catch (err) {
@@ -577,7 +636,12 @@
     };
     ws.onclose = () => {
       if (statusSocket === ws) {
-        window.setTimeout(connectWebSocket, 2000);
+        window.setTimeout(() => {
+          // Skip if the watchdog/visibility handler (or logout) already replaced it.
+          if (statusSocket === ws) {
+            connectWebSocket();
+          }
+        }, 2000);
       }
     };
     ws.onerror = () => ws.close();

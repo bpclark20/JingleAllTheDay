@@ -13,6 +13,7 @@ from app_helpers import (
     apply_app_appearance_mode as _apply_app_appearance_mode,
     apply_windows_titlebar_theme as _apply_windows_titlebar_theme,
     coerce_appearance_mode as _coerce_appearance_mode,
+    resolved_appearance_mode as _resolved_appearance_mode,
 )
 
 
@@ -104,13 +105,30 @@ class MainWindowAppearanceMixin:
     def _on_appearance_dark_triggered(self) -> None:
         self._set_appearance_mode(APPEARANCE_MODE_DARK)
 
+    def _system_appearance_changed(self) -> bool:
+        """True when the OS theme resolves differently from what is currently applied.
+
+        Re-applying the app palette/stylesheet re-polishes every widget, which takes
+        seconds with a large library table, so it must only happen on a real change.
+        """
+        app = QApplication.instance()
+        if app is None:
+            return False
+        resolved = _resolved_appearance_mode(app, self._appearance_mode)
+        return resolved != getattr(self, "_appearance_effective_mode", None)
+
     def _on_system_color_scheme_changed(self, *_: Any) -> None:
         if self._appearance_mode != APPEARANCE_MODE_SYSTEM:
+            return
+        if not self._system_appearance_changed():
             return
         self._apply_current_appearance_mode()
 
     def _refresh_system_appearance_fallback(self) -> None:
+        # Runs on every WindowActivate; must be cheap when nothing changed.
         if self._appearance_mode != APPEARANCE_MODE_SYSTEM:
+            return
+        if not self._system_appearance_changed():
             return
         self._apply_current_appearance_mode()
 

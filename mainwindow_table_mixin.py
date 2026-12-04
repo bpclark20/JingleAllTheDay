@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QMenu, QMessageBox, QTableWidgetItem
 
 from app_helpers import (
@@ -238,6 +240,16 @@ class MainWindowTableMixin:
         edit_jingle_action.setEnabled(selected_count == 1)
         edit_jingle_action.triggered.connect(self._on_edit_jingle)
 
+        if sys.platform == "win32":
+            show_in_folder_label = "Show in File Explorer"
+        elif sys.platform == "darwin":
+            show_in_folder_label = "Reveal in Finder"
+        else:
+            show_in_folder_label = "Open Containing Folder"
+        show_in_folder_action = menu.addAction(show_in_folder_label)
+        show_in_folder_action.setEnabled(selected_count == 1)
+        show_in_folder_action.triggered.connect(self._on_show_selected_in_folder)
+
         menu.addSeparator()
 
         # --- Sample Pad assignment ---
@@ -314,6 +326,32 @@ class MainWindowTableMixin:
         add_to_remote_queue_action.triggered.connect(self._on_add_selected_to_remote_queue)
 
         menu.exec(self._table.viewport().mapToGlobal(pos))
+
+    def _on_show_selected_in_folder(self) -> None:
+        selected_indices = self._selected_record_indices()
+        if len(selected_indices) != 1:
+            return
+        path = Path(self._records[selected_indices[0]].path)
+        folder = path.parent
+        try:
+            if path.exists():
+                if sys.platform == "win32":
+                    # "/select," opens the folder with the file highlighted. Keeping the path
+                    # as its own (quoted) argument handles spaces and commas in names.
+                    subprocess.Popen(["explorer", "/select,", str(path)])
+                elif sys.platform == "darwin":
+                    subprocess.Popen(["open", "-R", str(path)])
+                else:
+                    # No portable "select file" call on Linux file managers.
+                    QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+                return
+            if folder.is_dir():
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+                self._status.showMessage(f"File not found; opened its folder instead: {path.name}")
+            else:
+                self._status.showMessage(f"File and folder not found: {path}")
+        except OSError as exc:
+            self._status.showMessage(f"Could not open folder: {exc}")
 
     def _on_add_selected_to_playlist(self) -> None:
         payload = self.selected_playlist_candidates()

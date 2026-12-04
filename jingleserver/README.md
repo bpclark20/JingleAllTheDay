@@ -79,8 +79,8 @@ sudo rsync -a --delete "$STAGE/webclient/" /opt/jingleserver/webclient/
 
 # Windows line endings are harmless in Python source, but break executable
 # shebang scripts on Ubuntu. Normalize the server CLI and retain its execute bit.
-sudo sed -i 's/\r$//' /opt/jingleserver/jingleserver
-sudo chmod 755 /opt/jingleserver/jingleserver
+sudo sed -i 's/\r$//' /opt/jingleserver/jingleserver /opt/jingleserver/deploy/duckdns-update.sh
+sudo chmod 755 /opt/jingleserver/jingleserver /opt/jingleserver/deploy/duckdns-update.sh
 sudo chown -R jingleserver:jingleserver /opt/jingleserver
 
 # Run this only when requirements.txt changed, or when deploying for the first time.
@@ -121,6 +121,62 @@ sudo chown -R jingleserver:jingleserver /opt/jingleserver
 sudo systemctl start jingleserver
 sudo journalctl -u jingleserver -n 100 --no-pager
 ```
+
+## ISP failover (dual-WAN dynamic DNS)
+
+`jingles.brianpclark.com` is a CNAME to a DuckDNS name. For the site to survive a
+failover from the primary ISP to the backup, that **one** DuckDNS name has to
+follow whichever WAN is active. Do not use a second hostname: the certificate,
+Caddy site block, session cookies and the desktop app's Server Address all stay
+on `jingles.brianpclark.com`.
+
+**Prerequisite, either way:** the UniFi port forwards for 80 and 443 to this box
+must apply to **both** WANs (set the forward's WAN interface to Both/All). Without
+them, DNS resolves to the backup IP during an outage but connections are refused.
+
+### Option A — router DDNS (simplest)
+
+In UniFi, point the Dynamic DNS entry for **both** WAN1 and WAN2 at the same
+DuckDNS hostname and token. When WAN1 is down it cannot reach DuckDNS, so only
+WAN2's updates land.
+
+Watch for flapping. In failover mode the backup WAN is usually still "up", and
+its DDNS client may keep overwriting the record with the backup IP while the
+primary is healthy. Check with `dig +short jingles.brianpclark.com` a few times
+over 10–15 minutes while WAN1 is up. If you ever see WAN2's address, use Option B.
+
+### Option B — update from this server (robust)
+
+Remove the DuckDNS entries from the router, then let this box update the record.
+The update is sent **without** an IP, so DuckDNS records the address the request
+came from, which is always the WAN currently carrying traffic.
+
+```bash
+sudo mkdir -p /etc/jingleserver
+# DUCKDNS_DOMAIN is the subdomain only (no ".duckdns.org"); no trailing comments
+# on these lines, because systemd would include them in the value.
+sudo tee /etc/jingleserver/duckdns.env >/dev/null <<'EOF'
+DUCKDNS_DOMAIN=yoursubdomain
+DUCKDNS_TOKEN=your-duckdns-token
+EOF
+sudo chmod 600 /etc/jingleserver/duckdns.env
+
+sudo sed -i 's/\r$//' /opt/jingleserver/deploy/duckdns-update.sh
+sudo chmod 755 /opt/jingleserver/deploy/duckdns-update.sh
+sudo cp /opt/jingleserver/deploy/duckdns-update.service /opt/jingleserver/deploy/duckdns-update.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now duckdns-update.timer
+
+# Verify
+sudo systemctl start duckdns-update.service
+sudo journalctl -u duckdns-update -n 5 --no-pager    # expect "duckdns: OK"
+dig +short jingles.brianpclark.com                    # expect the active WAN's IP
+```
+
+DuckDNS records use a 60 s TTL and the timer runs every 2 minutes, so after a
+failover (or fail-back) the hostname follows within about 3 minutes. Open
+webapp sessions reconnect on their own, and the desktop agent redials the same
+hostname.
 
 ## CLI reference
 

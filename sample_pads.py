@@ -1,3 +1,4 @@
+import html
 import json
 import math
 from pathlib import Path
@@ -38,6 +39,72 @@ def _coerce_pan_percent(value: Any) -> int:
     return max(-100, min(100, parsed))
 
 
+def _wrapping_tooltip(text: str) -> str:
+    """Tooltip markup that word-wraps: Qt never wraps plain-text tooltips, only rich text.
+
+    The name is HTML-escaped, and a zero-width break opportunity is inserted after
+    '_' (where Qt won't break by itself) so long unspaced names can still wrap.
+    """
+    escaped = html.escape(text).replace("_", "_​")
+    return f"<qt>{escaped}</qt>"
+
+
+class _WrappingPadButton(QtWidgets.QPushButton):
+    """Push button whose label word-wraps inside the button instead of widening it.
+
+    A stock QPushButton reports its full single-line text width as its size hint,
+    so one long jingle name stretches its whole column of the pad grid. This
+    button reports a fixed, text-independent hint and paints the label wrapped
+    (breaking long unspaced names anywhere if needed), so every pad column
+    stays the same width.
+    """
+
+    _TEXT_MARGIN = 6
+
+    def sizeHint(self) -> QtCore.QSize:
+        metrics = self.fontMetrics()
+        return QtCore.QSize(metrics.horizontalAdvance("Pad 00") + 4 * self._TEXT_MARGIN, 64)
+
+    def minimumSizeHint(self) -> QtCore.QSize:
+        return self.sizeHint()
+
+    def _wrapped_lines(self, text: str, width: float, max_lines: int) -> list[str]:
+        """Break *text* into lines that fit *width*, at word boundaries when possible."""
+        text_option = QtGui.QTextOption()
+        text_option.setWrapMode(QtGui.QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        layout = QtGui.QTextLayout(text, self.font())
+        layout.setTextOption(text_option)
+        lines: list[str] = []
+        layout.beginLayout()
+        while True:
+            line = layout.createLine()
+            if not line.isValid():
+                break
+            line.setLineWidth(width)
+            lines.append(text[line.textStart() : line.textStart() + line.textLength()].strip())
+        layout.endLayout()
+        if len(lines) > max_lines:
+            # Too tall for the button: keep what fits and elide the last visible line.
+            metrics = self.fontMetrics()
+            tail = " ".join(lines[max_lines - 1 :])
+            lines = lines[: max_lines - 1] + [
+                metrics.elidedText(tail, QtCore.Qt.TextElideMode.ElideRight, int(width))
+            ]
+        return lines
+
+    def paintEvent(self, event: QtGui.QPaintEvent | None) -> None:
+        # Pre-wrap the label into explicit lines and let the style draw it, so
+        # stylesheet text colour/weight (e.g. the recording highlight) still applies.
+        painter = QtWidgets.QStylePainter(self)
+        option = QtWidgets.QStyleOptionButton()
+        self.initStyleOption(option)
+        width = max(1.0, float(self.width() - 2 * self._TEXT_MARGIN))
+        line_height = max(1, self.fontMetrics().lineSpacing())
+        max_lines = max(1, (self.height() - 2 * self._TEXT_MARGIN) // line_height)
+        option.text = "\n".join(self._wrapped_lines(self.text(), width, max_lines))
+        painter.drawControl(QtWidgets.QStyle.ControlElement.CE_PushButton, option)
+
+
 class SamplePad(QtWidgets.QWidget):
     def __init__(
         self,
@@ -64,7 +131,9 @@ class SamplePad(QtWidgets.QWidget):
 
     def init_ui(self) -> None:
         layout = QtWidgets.QVBoxLayout()
-        self.sample_btn = QtWidgets.QPushButton(f"Pad {self.slot_index + 1}")
+        self.sample_btn = _WrappingPadButton(f"Pad {self.slot_index + 1}")
+        # The wrapped label may be clipped on very long names; keep the full name reachable.
+        self.sample_btn.setToolTip(_wrapping_tooltip(self.sample_btn.text()))
         self.sample_btn.setSizePolicy(
             QtWidgets.QSizePolicy.Policy.Expanding,
             QtWidgets.QSizePolicy.Policy.Expanding,
@@ -161,6 +230,7 @@ class SamplePad(QtWidgets.QWidget):
         base_text = self._base_button_text()
         if self._is_recording:
             self.sample_btn.setText(f"REC {base_text}")
+            self.sample_btn.setToolTip(_wrapping_tooltip(base_text))
             if self._recording_blink_on:
                 self.sample_btn.setStyleSheet(
                     "QPushButton { background: #8a1010; color: white; border: 2px solid #ff6b6b; font-weight: bold; }"
@@ -171,6 +241,7 @@ class SamplePad(QtWidgets.QWidget):
                 )
             return
         self.sample_btn.setText(base_text)
+        self.sample_btn.setToolTip(_wrapping_tooltip(base_text))
         self.sample_btn.setStyleSheet("")
 
     def set_recording_active(self, active: bool) -> None:
@@ -1084,6 +1155,9 @@ class SamplePadsWindow(QtWidgets.QDialog):
                 board_pads.append(pad)
                 row, col = divmod(slot_index, cols)
                 grid.addWidget(pad, row, col)
+            # Equal stretch so every pad column gets the same share of the width.
+            for col in range(cols):
+                grid.setColumnStretch(col, 1)
             self._boards.append(board_pads)
             self._boards_stack.addWidget(board_page)
         layout.addWidget(self._boards_stack)

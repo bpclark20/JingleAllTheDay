@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Shell scripts run on Ubuntu; keep LF so the shebang works.
+*.sh text eol=lf
+jingleserver/jingleserver text eol=lf
