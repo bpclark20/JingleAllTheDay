@@ -1,3 +1,10 @@
+## 2.1.3.120626
+- Remote control: fixed pressing Play in Continuous mode on a filtered list taking several seconds, showing an "agent timeout" error, then starting anyway. It now starts right away, even with large libraries.
+- Remote control: fixed the desktop app feeling sluggish while a web user's queue was playing.
+- Remote control: Continuous play from the web app now queues every jingle that matches the filter, not just the page currently shown (previously capped at the page size, 100 by default).
+- Remote control: new Clear button on the web app's Live Queue panel. The current jingle finishes, then playback stops. Only the user who started the queue, or an admin, can clear it.
+- Remote control: the Live Queue panel shows the next 100 jingles of a long queue, plus "...and N more".
+- Remote server: faster jingle lookups (the library file is no longer re-read for every jingle). Requires redeploying jingleserver and the webclient.
 ## 2.1.2.120626
 - Search (desktop and web app) now ignores apostrophes, punctuation and spacing, so "cant" finds "Can't Stop" and "didn't" finds "Didnt Know". Search was already case-insensitive and still is.
 - New Output strip to the right of the jingle list: main volume fader, stereo level meter with dB scale (green to yellow to red; click a meter to reset its peak hold), and Live/Preview and Mute toggles. Replaces the old bottom-row Mode button, volume slider and Mute button.
