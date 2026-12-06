@@ -496,10 +496,19 @@ class RemoteRelayClient:
                 await ws.send(json.dumps({"type": "audio_error", "id": req_id, "error": "not_found"}))
             return
         try:
-            size = resolved.stat().st_size
+            stat = resolved.stat()
+            size = stat.st_size
             content_type = mimetypes.guess_type(str(resolved))[0] or "application/octet-stream"
+            start = {
+                "type": "audio_start",
+                "id": req_id,
+                "size": size,
+                "content_type": content_type,
+                # Lets jingleserver tell later whether its cached copy is out of date.
+                "mtime_ns": stat.st_mtime_ns,
+            }
             async with send_lock:
-                await ws.send(json.dumps({"type": "audio_start", "id": req_id, "size": size, "content_type": content_type}))
+                await ws.send(json.dumps(start))
             header = self._AUDIO_HEADER.pack(int(req_id))
             with open(resolved, "rb") as audio_file:
                 while True:
@@ -523,12 +532,26 @@ class RemoteRelayClient:
                 await ws.send(json.dumps({"type": "status", "data": self._state.get()}))
             await asyncio.sleep(self._STATUS_PUSH_INTERVAL)
 
+    def _stat_audio(self, path: str) -> dict[str, Any]:
+        """Current size and modification time of a library jingle, so jingleserver can
+        tell whether its cached copy is still current before serving it."""
+        resolved = self._audio_path_provider(path) if self._audio_path_provider else None
+        if resolved is None:
+            return {"ok": False, "error": "not_found"}
+        try:
+            stat = resolved.stat()
+        except OSError:
+            return {"ok": False, "error": "not_found"}
+        return {"ok": True, "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+
     def _dispatch(self, message: dict[str, Any]) -> dict[str, Any]:
         action = str(message.get("action", ""))
         kwargs = message.get("kwargs") or {}
         try:
             if action == "get_library":
                 result = self._library_provider(**kwargs)
+            elif action == "stat_audio":
+                result = self._stat_audio(str(kwargs.get("path", "")))
             else:
                 result = self._bridge.execute(action, **kwargs)
         except Exception as exc:  # noqa: BLE001 - surface failures back to jingleserver

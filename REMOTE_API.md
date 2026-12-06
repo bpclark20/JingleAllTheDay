@@ -207,7 +207,7 @@ as the file has been cached at least once:
    WebSocket in 64KB **binary** frames (each prefixed with a 4-byte
    big-endian request id, so multiple concurrent previews never get their
    chunks crossed), bracketed by JSON control frames
-   `{ "type": "audio_start", "id", "size", "content_type" }` and
+   `{ "type": "audio_start", "id", "size", "content_type", "mtime_ns" }` and
    `{ "type": "audio_end", "id" }` (or `{ "type": "audio_error", "id", "error" }`).
    jingleserver forwards each chunk to the browser as it arrives
    (`StreamingResponse`, with an explicit `Content-Length` header taken from
@@ -282,6 +282,34 @@ while no jingle machine is connected.
   live, independent of the manual backup action — both paths use the same
   deterministic `live_<sha256(path)>` naming, so they converge on one
   cache entry per jingle regardless of how it got there.
+
+### Keeping the cache current
+
+- **Changed audio.** jingleserver records each cached file's *source*
+  modification time (`st_mtime_ns` on the desktop) in `cache/audio_meta.json`.
+  `GET /agent/cache/status` also returns `"source_mtimes": { "<relpath>": <mtime_ns> }`,
+  and the backup re-uploads a file when its size **or** its recorded
+  modification time differs. Manifest items carry `mtime_ns`.
+- **Live previews.** Before serving a cached copy while the jingle machine is
+  connected, jingleserver asks it for the file's current size and modification
+  time (agent action `stat_audio` → `{ "ok", "size", "mtime_ns" }`, 3 s
+  timeout). A mismatch is treated as a cache miss and the file is streamed
+  again, replacing the cached copy. Offline, or if the check fails (including
+  an older desktop app without `stat_audio`), the cached copy is served.
+- **Files cached before this tracking** have no recorded time. If their size
+  matches they are kept and the current time is adopted (by the next backup's
+  manifest or the next live check), so upgrading doesn't force a full re-upload.
+- **Compressed guest previews** (`preview_<cache_id>.m4a`) are deleted whenever
+  their source copy is replaced, and are rebuilt if older than their source.
+- **Renamed or deleted jingles.** After a successful backup, `POST /agent/cache/manifest`
+  deletes cached audio and previews for any jingle not in the new manifest and
+  reports the count as `"pruned"`. A cancelled or failed backup deletes nothing.
+- **Unavailable drives.** `GET /agent/cache/status` also returns the current
+  `"manifest_items"`. A previous entry missing from the desktop's library is
+  carried into the new manifest unchanged, so it stays listed and isn't pruned,
+  when its drive or network share (the path's root) can't be reached and its
+  cached audio is intact. If the library folder itself can't be reached, the
+  backup stops with an error instead of submitting an empty library.
 
 ## Status object
 

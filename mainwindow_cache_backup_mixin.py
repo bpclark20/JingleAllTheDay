@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 from PyQt6.QtWidgets import QMessageBox, QStyle
@@ -141,6 +142,13 @@ class MainWindowCacheBackupMixin:
             f"{result['uploaded']} uploaded, {result['skipped']} already up to date "
             f"({result['total']} jingle(s) cached total)."
         )
+        if result.get("pruned"):
+            summary += f" Removed {result['pruned']} cached file(s) for renamed or deleted jingles."
+        if result.get("kept_unavailable"):
+            summary += (
+                f" Kept {result['kept_unavailable']} jingle(s) on a drive or network share that"
+                " isn't available right now."
+            )
         self._status.showMessage(f"Offline cache backup complete: {summary}")
         show_silent_message(self, "Offline Cache Backup Complete", summary)
 
@@ -170,11 +178,29 @@ class MainWindowCacheBackupMixin:
         status_request = urllib.request.Request(f"{base_url}/agent/cache/status", headers=headers, method="GET")
         try:
             with urllib.request.urlopen(status_request, timeout=30) as response:
-                existing_files: dict[str, int] = json.loads(response.read()).get("files", {})
+                existing_status = json.loads(response.read())
         except urllib.error.HTTPError as exc:
             _raise_with_detail(exc, "Could not read existing cache status")
+        existing_files: dict[str, int] = existing_status.get("files", {})
+        # Source modification times the server recorded for its cached copies. Missing for
+        # older servers and for files cached before tracking began; those are judged by
+        # size alone (as before), and the manifest upload then records their times.
+        existing_mtimes: dict[str, int] = existing_status.get("source_mtimes") or {}
+
+        library_dir = self._samples_dir
+        if library_dir is None or not Path(library_dir).exists():
+            # Every jingle would look deleted, and the server would prune its whole cache.
+            raise RuntimeError(
+                "The jingle library folder can't be reached right now "
+                f"({library_dir or 'not set'}). Reconnect it, then run the backup again."
+            )
 
         records = [record for record in self._records if record.path.exists()]
+        carried_over = self._unavailable_manifest_items(
+            existing_status.get("manifest_items") or [],
+            {str(record.path) for record in records},
+            existing_files,
+        )
         report_progress(total=len(records), completed=0, detail="Comparing local files with the remote cache...")
         manifest_items: list[dict[str, Any]] = []
         uploaded = 0
@@ -184,8 +210,11 @@ class MainWindowCacheBackupMixin:
             if cancel_event.is_set():
                 return {"uploaded": uploaded, "skipped": skipped, "total": len(records), "cancelled": True}
             relpath = _remote_server.cache_relpath_for_path(str(record.path))
-            local_size = record.path.stat().st_size
-            if existing_files.get(relpath) == local_size:
+            local_stat = record.path.stat()
+            local_size = local_stat.st_size
+            local_mtime_ns = local_stat.st_mtime_ns
+            known_mtime = existing_mtimes.get(relpath)
+            if existing_files.get(relpath) == local_size and (known_mtime is None or known_mtime == local_mtime_ns):
                 skipped += 1
                 detail = f"Up to date: {record.name}"
             else:
@@ -211,6 +240,7 @@ class MainWindowCacheBackupMixin:
                     "categories": list(record.categories),
                     "duration_seconds": record.duration_seconds,
                     "size_bytes": local_size,
+                    "mtime_ns": local_mtime_ns,
                 }
             )
             completed += 1
@@ -230,6 +260,9 @@ class MainWindowCacheBackupMixin:
         ]
         if incomplete:
             raise RuntimeError(f"Remote cache verification failed for {len(incomplete)} jingle(s): {', '.join(incomplete[:3])}")
+        # Jingles on a drive/share that's unavailable right now keep their existing entry
+        # (and so their cached audio) instead of being treated as deleted.
+        manifest_items.extend(carried_over)
         report_progress(detail="Updating cached library index...")
         manifest_request = urllib.request.Request(
             f"{base_url}/agent/cache/manifest",
@@ -238,11 +271,49 @@ class MainWindowCacheBackupMixin:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(manifest_request, timeout=30):
-                pass
+            with urllib.request.urlopen(manifest_request, timeout=30) as response:
+                pruned = int(json.loads(response.read() or b"{}").get("pruned", 0) or 0)
         except urllib.error.HTTPError as exc:
             _raise_with_detail(exc, "Manifest upload failed")
-        return {"uploaded": uploaded, "skipped": skipped, "total": len(records), "cancelled": False}
+        return {
+            "uploaded": uploaded,
+            "skipped": skipped,
+            "total": len(records),
+            "pruned": pruned,
+            "kept_unavailable": len(carried_over),
+            "cancelled": False,
+        }
+
+    @staticmethod
+    def _unavailable_manifest_items(
+        previous_items: list[Any], current_paths: set[str], existing_files: dict[str, int]
+    ) -> list[dict[str, Any]]:
+        """Previous offline-library entries to keep because their drive or network share
+        can't be reached right now (as opposed to jingles that were really deleted or
+        renamed). Only entries whose cached audio is still intact on the server are kept."""
+        reachable: dict[str, bool] = {}
+        kept: list[dict[str, Any]] = []
+        for item in previous_items:
+            if not isinstance(item, dict):
+                continue
+            path = item.get("path")
+            size = item.get("size_bytes")
+            if not isinstance(path, str) or not isinstance(size, int) or path in current_paths:
+                continue
+            anchor = Path(path).anchor
+            if not anchor:
+                continue
+            if anchor not in reachable:
+                try:
+                    reachable[anchor] = Path(anchor).exists()
+                except OSError:
+                    reachable[anchor] = False
+            if reachable[anchor]:
+                continue  # drive is there, so the jingle really was deleted or renamed
+            if existing_files.get(_remote_server.cache_relpath_for_path(path)) != size:
+                continue  # nothing intact to keep serving
+            kept.append(item)
+        return kept
 
 
 if __name__ == "__main__":

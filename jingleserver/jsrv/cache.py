@@ -22,6 +22,7 @@ from . import config
 
 _MANIFEST_NAME = "library_cache.json"
 _CACHE_ID_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+_LIVE_RELPATH_PATTERN = re.compile(r"live_([0-9a-f]{64})(\.[^/\\]*)?")
 
 
 def manifest_path() -> Path:
@@ -91,8 +92,116 @@ def save_audio_file(relpath: str, content: bytes) -> Path:
     """`relpath` must already be sanitized (no `..`, no absolute paths) by the caller."""
     dest = audio_dir() / relpath
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(content)
+    # Write then rename, so a request never serves a half-written upload.
+    temporary = dest.with_name(dest.name + ".part")
+    temporary.write_bytes(content)
+    temporary.replace(dest)
+    replaced_audio(relpath)
     return dest
+
+
+def replaced_audio(relpath: str, source_mtime_ns: int | None = None) -> None:
+    """Call after a cached audio file is (re)written: drops its now-stale compressed
+    preview, and records the source file's modification time when it is known."""
+    preview = preview_relpath_for_live_relpath(relpath)
+    if preview is not None:
+        (audio_dir() / preview).unlink(missing_ok=True)
+    if source_mtime_ns is None:
+        # Unknown until the next backup's manifest (or a live check) records it.
+        forget_source_mtime(relpath)
+    else:
+        record_source_mtimes({relpath: source_mtime_ns})
+
+
+def preview_relpath_for_live_relpath(relpath: str) -> str | None:
+    match = _LIVE_RELPATH_PATTERN.fullmatch(relpath)
+    return preview_cache_relpath(match.group(1)) if match else None
+
+
+# --- source modification times of cached files --------------------------------
+# relpath -> the desktop file's st_mtime_ns at the time it was cached. The cached
+# file's own mtime is just when it was uploaded, so the source's is kept here to
+# detect a jingle whose audio changed without its size changing.
+
+_META_NAME = "audio_meta.json"
+_source_mtimes: dict[str, int] | None = None
+_source_mtimes_dir: Path | None = None
+
+
+def _meta_path() -> Path:
+    return config.CACHE_DIR / _META_NAME
+
+
+def _load_source_mtimes() -> dict[str, int]:
+    global _source_mtimes, _source_mtimes_dir
+    if _source_mtimes is None or _source_mtimes_dir != config.CACHE_DIR:
+        loaded: dict[str, int] = {}
+        try:
+            raw = json.loads(_meta_path().read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                loaded = {str(k): int(v) for k, v in raw.items() if isinstance(v, int)}
+        except (OSError, ValueError):
+            pass
+        _source_mtimes = loaded
+        _source_mtimes_dir = config.CACHE_DIR
+    return _source_mtimes
+
+
+def _save_source_mtimes() -> None:
+    config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    temporary = _meta_path().with_name(_META_NAME + ".part")
+    temporary.write_text(json.dumps(_load_source_mtimes()), encoding="utf-8")
+    temporary.replace(_meta_path())
+
+
+def source_mtime(relpath: str) -> int | None:
+    return _load_source_mtimes().get(relpath)
+
+
+def source_mtimes() -> dict[str, int]:
+    return dict(_load_source_mtimes())
+
+
+def record_source_mtimes(mapping: dict[str, int]) -> None:
+    if not mapping:
+        return
+    _load_source_mtimes().update(mapping)
+    _save_source_mtimes()
+
+
+def forget_source_mtime(relpath: str) -> None:
+    # In memory only: the next save persists it. If the server restarts first, the
+    # old time survives, which only causes an extra re-fetch/re-upload, never staleness.
+    _load_source_mtimes().pop(relpath, None)
+
+
+def prune_cache(keep_paths: list[str]) -> int:
+    """Delete cached audio and previews for jingles not in `keep_paths` (renamed or
+    deleted ones). Returns how many files were removed."""
+    keep: set[str] = set()
+    for path in keep_paths:
+        keep.add(live_cache_relpath(path))
+        keep.add(preview_cache_relpath(cache_id_for_path(path)))
+    removed = 0
+    mtimes = _load_source_mtimes()
+    for entry in audio_dir().iterdir():
+        name = entry.name
+        if not entry.is_file() or name.endswith(".part") or name in keep:
+            continue
+        if not (name.startswith("live_") or name.startswith("preview_")):
+            continue
+        try:
+            entry.unlink()
+        except OSError:
+            continue
+        removed += 1
+        mtimes.pop(name, None)
+    stale_meta = [relpath for relpath in mtimes if relpath not in keep]
+    for relpath in stale_meta:
+        mtimes.pop(relpath, None)
+    if removed or stale_meta:
+        _save_source_mtimes()
+    return removed
 
 
 def live_cache_relpath(path: str) -> str:

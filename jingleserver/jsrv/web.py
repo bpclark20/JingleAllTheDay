@@ -28,6 +28,9 @@ logger = logging.getLogger(__name__)
 _SAFE_RELPATH = re.compile(r"^[A-Za-z0-9_.\-\/]+$")
 _live_library_paths: dict[str, str] = {}
 _preview_transcode_lock = asyncio.Lock()
+# How long to wait for the jingle machine to report a file's size/modification time
+# before serving a cached copy anyway.
+_FRESHNESS_CHECK_TIMEOUT_SECONDS = 3.0
 _LOSSLESS_SUFFIXES = {".aif", ".aiff", ".alac", ".flac", ".pcm", ".wav"}
 # Reasons an agent may give in its `going_offline` message.
 _AGENT_OFFLINE_REASONS = {"shutdown", "disconnect", "restart", "connection_test"}
@@ -153,14 +156,64 @@ def _transcode_preview(source: Path, destination: Path) -> bool:
         temporary.unlink(missing_ok=True)
 
 
+def _current_preview(cache_id: str, source: Path) -> Path | None:
+    """The compressed preview for `cache_id`, unless it predates its source file (the
+    source was replaced after the preview was made), in which case it is deleted."""
+    preview = cache.resolve_cached_audio_path(cache.preview_cache_relpath(cache_id))
+    if preview is None:
+        return None
+    try:
+        if preview.stat().st_mtime_ns < source.stat().st_mtime_ns:
+            preview.unlink(missing_ok=True)
+            return None
+    except OSError:
+        return None
+    return preview
+
+
+async def _fresh_cached_audio(path: str) -> Path | None:
+    """The cached copy of `path`, or None if there is none or it is out of date.
+
+    With the jingle machine connected, its current size and modification time are
+    checked first, so a jingle whose audio changed is re-fetched instead of served
+    stale. Offline, or if the check fails, the cached copy is used as is.
+    """
+    relpath = cache.live_cache_relpath(path)
+    cached = cache.resolve_cached_audio_path(relpath)
+    if cached is None or not agent_manager.is_connected():
+        return cached
+    try:
+        info = await agent_manager.send_command(
+            "stat_audio", {"path": path}, timeout=_FRESHNESS_CHECK_TIMEOUT_SECONDS
+        )
+    except (AgentNotConnected, AgentCommandTimeout):
+        return cached
+    size = info.get("size") if isinstance(info, dict) else None
+    mtime_ns = info.get("mtime_ns") if isinstance(info, dict) else None
+    if not info.get("ok") or not isinstance(size, int) or not isinstance(mtime_ns, int):
+        return cached  # older desktop app, or the source is gone: keep serving the copy
+    try:
+        cached_size = cached.stat().st_size
+    except OSError:
+        return None
+    if cached_size != size:
+        return None
+    known_mtime = cache.source_mtime(relpath)
+    if known_mtime is None:
+        # Cached before modification times were tracked; the size matches, so adopt it.
+        cache.record_source_mtimes({relpath: mtime_ns})
+        return cached
+    return cached if known_mtime == mtime_ns else None
+
+
 async def _guest_preview_file(cache_id: str, source: Path) -> Path:
     if source.suffix.lower() not in _LOSSLESS_SUFFIXES:
         return source
-    preview = cache.resolve_cached_audio_path(cache.preview_cache_relpath(cache_id))
+    preview = _current_preview(cache_id, source)
     if preview is not None:
         return preview
     async with _preview_transcode_lock:
-        preview = cache.resolve_cached_audio_path(cache.preview_cache_relpath(cache_id))
+        preview = _current_preview(cache_id, source)
         if preview is not None:
             return preview
         destination = cache.audio_dir() / cache.preview_cache_relpath(cache_id)
@@ -297,7 +350,7 @@ async def get_audio(cache_id: str, user=Depends(get_current_user)):
     path = _manifest_path_for_cache_id(cache_id)
 
     live_relpath = cache.live_cache_relpath(path)
-    already_cached = cache.resolve_cached_audio_path(live_relpath)
+    already_cached = await _fresh_cached_audio(path)
     if already_cached is not None:
         served_file = already_cached
         if user["role"] == "user":
@@ -344,6 +397,7 @@ async def get_audio(cache_id: str, user=Depends(get_current_user)):
         finally:
             if wrote_ok:
                 tmp_path.replace(dest)
+                cache.replaced_audio(live_relpath, stream.mtime_ns)
             else:
                 tmp_path.unlink(missing_ok=True)
                 logger.warning(
@@ -364,7 +418,7 @@ async def get_audio(cache_id: str, user=Depends(get_current_user)):
 async def get_audio_info(cache_id: str, user=Depends(get_current_user)) -> Response:
     """Report whether browser-local preview can start without streaming the file."""
     path = _manifest_path_for_cache_id(cache_id)
-    cached_file = cache.resolve_cached_audio_path(cache.live_cache_relpath(path))
+    cached_file = await _fresh_cached_audio(path)
     if cached_file is not None:
         return Response(
             headers={"X-Jingle-Cache": "hit", "X-Jingle-Cache-Bytes": str(cached_file.stat().st_size)},
@@ -628,8 +682,18 @@ async def upload_cache_manifest(request: Request) -> dict[str, Any]:
             status_code=409,
             detail={"error": "cache_incomplete", "items": missing_or_incomplete[:10], "count": len(missing_or_incomplete)},
         )
+    # Every file is verified, so record each source's modification time (older desktop
+    # apps don't send one) and drop cached files for jingles no longer in the library.
+    cache.record_source_mtimes(
+        {
+            cache.live_cache_relpath(item["path"]): item["mtime_ns"]
+            for item in items
+            if isinstance(item.get("mtime_ns"), int)
+        }
+    )
     cache.write_manifest(items)
-    return {"ok": True, "count": len(items)}
+    pruned = cache.prune_cache([item["path"] for item in items])
+    return {"ok": True, "count": len(items), "pruned": pruned}
 
 
 @app.post("/agent/cache/file")
@@ -652,7 +716,14 @@ async def cache_status(request: Request) -> dict[str, Any]:
         for entry in cache.audio_dir().rglob("*")
         if entry.is_file() and not entry.name.endswith(".part")
     }
-    return {"ok": True, "files": files}
+    # Source modification times, where known, so a jingle edited without changing
+    # size is still re-uploaded. Absent for files cached before this was tracked.
+    mtimes = {relpath: mtime for relpath, mtime in cache.source_mtimes().items() if relpath in files}
+    # The current offline library, so a backup run while a drive or share is unavailable
+    # can carry those jingles over instead of dropping (and pruning) them.
+    manifest = cache.read_manifest() or {}
+    manifest_items = [item for item in manifest.get("items", []) if isinstance(item, dict)]
+    return {"ok": True, "files": files, "source_mtimes": mtimes, "manifest_items": manifest_items}
 
 
 # --- static webclient (mounted last so it never shadows /api or /agent) -----

@@ -135,7 +135,12 @@ class AgentManager:
             meta_future = self._audio_meta.get(req_id)
             if meta_future is not None and not meta_future.done():
                 meta_future.set_result(
-                    {"size": message.get("size", 0), "content_type": message.get("content_type", "application/octet-stream")}
+                    {
+                        "size": message.get("size", 0),
+                        "content_type": message.get("content_type", "application/octet-stream"),
+                        # Source file's modification time; absent from older desktop apps.
+                        "mtime_ns": message.get("mtime_ns"),
+                    }
                 )
         elif msg_type == "audio_end":
             queue = self._audio_queues.get(message.get("id"))
@@ -221,13 +226,22 @@ class AgentManager:
                 self._audio_queues.pop(req_id, None)
                 self._audio_meta.pop(req_id, None)
 
-        return AudioStream(size=int(meta.get("size", 0)), content_type=str(meta.get("content_type", "application/octet-stream")), chunks=_chunks())
+        mtime_ns = meta.get("mtime_ns")
+        return AudioStream(
+            size=int(meta.get("size", 0)),
+            content_type=str(meta.get("content_type", "application/octet-stream")),
+            chunks=_chunks(),
+            mtime_ns=mtime_ns if isinstance(mtime_ns, int) else None,
+        )
 
 
 class AudioStream:
-    def __init__(self, size: int, content_type: str, chunks: AsyncIterator[bytes]) -> None:
+    def __init__(
+        self, size: int, content_type: str, chunks: AsyncIterator[bytes], mtime_ns: int | None = None
+    ) -> None:
         self.size = size
         self.content_type = content_type
         self.chunks = chunks
+        self.mtime_ns = mtime_ns
 
 
