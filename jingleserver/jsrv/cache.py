@@ -42,7 +42,43 @@ def write_manifest(items: list[dict[str, Any]]) -> dict[str, Any]:
     manifest = {"generated_at": int(time.time()), "items": items}
     config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
     manifest_path().write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    _invalidate_manifest_index()
     return manifest
+
+
+# (manifest path, mtime_ns, size) -> {cache_id: manifest item}. Rebuilt only when the
+# manifest file changes, so resolving a cache_id doesn't re-read, re-parse and re-hash
+# the whole library each time (a Continuous play resolves one id per queued jingle).
+_manifest_index_key: tuple[str, int, int] | None = None
+_manifest_index: dict[str, dict[str, Any]] = {}
+
+
+def _invalidate_manifest_index() -> None:
+    global _manifest_index_key, _manifest_index
+    _manifest_index_key = None
+    _manifest_index = {}
+
+
+def manifest_index() -> dict[str, dict[str, Any]]:
+    """Map of cache_id -> manifest item for the current manifest (empty if there is none)."""
+    global _manifest_index_key, _manifest_index
+    path = manifest_path()
+    try:
+        stat = path.stat()
+    except OSError:
+        _invalidate_manifest_index()
+        return _manifest_index
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    if key != _manifest_index_key:
+        manifest = read_manifest() or {}
+        index: dict[str, dict[str, Any]] = {}
+        for item in manifest.get("items", []):
+            item_path = item.get("path") if isinstance(item, dict) else None
+            if isinstance(item_path, str):
+                index.setdefault(cache_id_for_path(item_path), item)
+        _manifest_index = index
+        _manifest_index_key = key
+    return _manifest_index
 
 
 def audio_dir() -> Path:
@@ -82,14 +118,7 @@ def find_manifest_item(cache_id: str) -> dict[str, Any] | None:
     """Resolve a browser cache ID to its private manifest record, if present."""
     if not is_valid_cache_id(cache_id):
         return None
-    manifest = read_manifest()
-    if manifest is None:
-        return None
-    for item in manifest.get("items", []):
-        path = item.get("path")
-        if isinstance(path, str) and cache_id_for_path(path) == cache_id:
-            return item
-    return None
+    return manifest_index().get(cache_id)
 
 
 def is_traversal_unsafe(relpath: str) -> bool:

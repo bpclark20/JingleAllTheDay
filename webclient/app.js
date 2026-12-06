@@ -42,6 +42,7 @@
   const upNextList = document.getElementById("up-next-list");
   const liveQueuePanel = document.getElementById("live-queue-panel");
   const liveQueueList = document.getElementById("live-queue-list");
+  const liveQueueClearBtn = document.getElementById("live-queue-clear-btn");
   const resumeQueueBtn = document.getElementById("resume-queue-btn");
   const myQueueSendBtn = document.getElementById("my-queue-send-btn");
   const myQueueClearBtn = document.getElementById("my-queue-clear-btn");
@@ -49,6 +50,7 @@
   const myQueueEmpty = document.getElementById("my-queue-empty");
 
   let currentRole = null;
+  let currentUsername = "";
   let currentCacheId = "";
   let pageOffset = 0;
   let pageTotal = 0;
@@ -63,6 +65,8 @@
   let localLoopMode = "off";
   let lastHostPlayState = "stopped";
   let currentLibraryItems = [];
+  // The filter that produced currentLibraryItems (all pages, not just the visible one).
+  let currentLibraryFilter = null;
   let localPreviewIndex = -1;
   // "library" = continuous local preview walks currentLibraryItems (existing behavior);
   // "queue" = it walks myQueue instead (session-only, resets on reload - Feature: remote queue).
@@ -145,6 +149,7 @@
       const data = await response.json();
       if (data.authenticated) {
         currentRole = data.role;
+        currentUsername = data.username || "";
         updateRoleBadge();
         showAppRoot();
         initApp();
@@ -154,6 +159,7 @@
       // fall through to login screen
     }
     currentRole = null;
+    currentUsername = "";
     updateRoleBadge();
     showLoginScreen();
   }
@@ -178,6 +184,7 @@
         return;
       }
       currentRole = data.role;
+      currentUsername = data.username || "";
       loginPassword.value = "";
       updateRoleBadge();
       showAppRoot();
@@ -194,6 +201,7 @@
       // ignore - we're logging out client-side regardless
     }
     currentRole = null;
+    currentUsername = "";
     updateRoleBadge();
     showLoginScreen();
   }
@@ -447,20 +455,34 @@
   // -------------------------------------------------------------------------
 
   let lastLiveQueueLength = -1;
+  let lastLiveQueueSignature = "";
 
-  function renderLiveQueue(activeRemoteQueue) {
+  function renderLiveQueue(activeRemoteQueue, liveQueueOwner, totalCount) {
     const entries = Array.isArray(activeRemoteQueue) ? activeRemoteQueue : [];
+    // The host sends only the next ~100 items of a long queue, plus the full count.
+    const total = Number.isFinite(totalCount) ? Math.max(totalCount, entries.length) : entries.length;
+    // Only the user who started the live queue (or an admin) may clear it; the
+    // server enforces the same rule.
+    const canClear = currentRole === "admin" || (Boolean(liveQueueOwner) && liveQueueOwner === currentUsername);
+    liveQueueClearBtn.classList.toggle("hidden", !canClear);
     if (entries.length === 0) {
       liveQueuePanel.classList.add("hidden");
       liveQueueList.innerHTML = "";
       lastLiveQueueLength = -1;
+      lastLiveQueueSignature = "";
       return;
     }
-    if (lastLiveQueueLength >= 0 && entries.length > lastLiveQueueLength) {
+    if (lastLiveQueueLength >= 0 && total > lastLiveQueueLength) {
       showStatus("The desktop added a jingle to the live queue.");
     }
-    lastLiveQueueLength = entries.length;
+    lastLiveQueueLength = total;
     liveQueuePanel.classList.remove("hidden");
+    // Status frames arrive several times a second; only rebuild the list when it changed.
+    const signature = JSON.stringify([total, entries.map((entry) => [entry.name, Boolean(entry.current)])]);
+    if (signature === lastLiveQueueSignature) {
+      return;
+    }
+    lastLiveQueueSignature = signature;
     liveQueueList.innerHTML = "";
     entries.forEach((entry) => {
       const item = document.createElement("li");
@@ -471,7 +493,23 @@
       item.appendChild(name);
       liveQueueList.appendChild(item);
     });
+    if (total > entries.length) {
+      const more = document.createElement("li");
+      more.className = "up-next-item live-queue-more";
+      more.textContent = `…and ${total - entries.length} more`;
+      liveQueueList.appendChild(more);
+    }
   }
+
+  liveQueueClearBtn.addEventListener("click", async () => {
+    if (!window.confirm("Clear the live queue? The jingle playing now will finish, then playback stops.")) {
+      return;
+    }
+    const data = await callControl("/api/playback/clear_live_queue", {});
+    if (data.ok) {
+      showStatus("Live queue cleared - the current jingle will finish, then playback stops.");
+    }
+  });
 
   function renderResumeButton(hasInterruptedQueue) {
     resumeQueueBtn.classList.toggle("hidden", !hasInterruptedQueue);
@@ -490,7 +528,7 @@
       return;
     }
     renderQueuedJingles(status.queued_jingles);
-    renderLiveQueue(status.active_remote_queue);
+    renderLiveQueue(status.active_remote_queue, status.live_queue_owner || "", status.active_remote_queue_total);
     renderResumeButton(Boolean(status.has_interrupted_queue));
     const isLive = status.is_live_mode !== false;
     if (currentRole !== "admin" && guestLiveIntent && !isLive) {
@@ -684,6 +722,11 @@
         // filtered/sorted view, not whatever the desktop app's table happens
         // to show - send it explicitly so the host can build the right queue.
         body.queue = currentLibraryItems.map((entry) => entry.cache_id);
+        // The visible page is capped by the page size; also send the filter so the
+        // host can queue every matching jingle across all pages, in the same order.
+        if (currentLibraryFilter) {
+          body.library_filter = currentLibraryFilter;
+        }
       }
       callControl("/api/playback/play", body).then((data) => {
         if (data.ok && data.queued) {
@@ -932,6 +975,12 @@
         items = fallback.items;
         pageTotal = fallback.total;
       }
+      currentLibraryFilter = {
+        search: searchText,
+        scope: searchScope,
+        category: categories.join(","),
+        category_mode: categoryMode,
+      };
       renderLibrary(items);
       const shown = items.length;
       if (agentConnected) {

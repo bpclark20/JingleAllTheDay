@@ -376,11 +376,21 @@ async def get_audio_info(cache_id: str, user=Depends(get_current_user)) -> Respo
 
 # --- playback control (browser-facing, relayed to the connected agent) -------
 
+class LibraryFilterBody(BaseModel):
+    search: str = ""
+    scope: str = "all"
+    category: str = ""
+    category_mode: str = "any"
+
+
 class PlayBody(BaseModel):
     cache_id: str
     loop_mode: str = "off"
     live: bool = True
     queue: list[str] | None = None
+    # The browser's whole library filter (not just its visible page), so Continuous
+    # playback covers every matching jingle; the agent rebuilds the full list itself.
+    library_filter: LibraryFilterBody | None = None
 
 
 class CancelQueuedBody(BaseModel):
@@ -419,6 +429,7 @@ async def playback_play(body: PlayBody, user=Depends(get_current_user)):
         kwargs["queue"] = resolved_queue
     else:
         kwargs["queue"] = None
+    kwargs["library_filter"] = body.library_filter.model_dump() if body.library_filter is not None else None
     if user["role"] != "admin":
         # Guests can never force the host's real Live/Preview routing - always defer
         # to whatever the host is actually doing right now (mirrors legacy PIN-based behavior).
@@ -440,6 +451,25 @@ async def playback_cancel_queued(body: CancelQueuedBody, user=Depends(get_curren
         )
     except (AgentNotConnected, AgentCommandTimeout) as exc:
         return _agent_error_response(exc)
+
+
+@app.post("/api/playback/clear_live_queue")
+async def playback_clear_live_queue(user=Depends(get_current_user)):
+    # Only the user who started the live queue, or an admin, may abandon it;
+    # the jingle machine enforces this against the queue's recorded owner.
+    try:
+        result = await agent_manager.send_command(
+            "clear_live_queue",
+            {"owner_label": user["username"], "is_admin": user["role"] == "admin"},
+        )
+    except (AgentNotConnected, AgentCommandTimeout) as exc:
+        return _agent_error_response(exc)
+    if isinstance(result, dict) and result.get("error") == "not_owner":
+        return JSONResponse(
+            status_code=403,
+            content={**result, "error": "Only the user who started the live queue (or an admin) can clear it."},
+        )
+    return result
 
 
 @app.post("/api/playback/resume_queue")

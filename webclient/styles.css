@@ -90,6 +90,28 @@ body {
   margin-bottom: 8px;
 }
 
+.up-next-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.up-next-header .up-next-title {
+  margin-bottom: 0;
+}
+
+.live-queue-more {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.live-queue-clear-btn {
+  font-size: 13px;
+  padding: 4px 10px;
+}
+
 .up-next-list {
   list-style: none;
   margin: 0;

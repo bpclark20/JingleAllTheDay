@@ -274,6 +274,13 @@ class MainWindow(
         # Snapshot of a remote queue a local operator interrupted, so the webapp can
         # offer to resume it: {"queue_indices": list[int], "position": int}.
         self._interrupted_remote_queue: dict[str, Any] | None = None
+        # Webapp username that started the active remote queue (only they or an admin
+        # may clear it from the webapp).
+        self._remote_queue_owner = ""
+        # Lazily-built normalized-path -> record index map for `_record_index_for_path`.
+        self._record_index_by_path: dict[str, int] = {}
+        # monotonic() of the last playback-timer-driven remote status publish (throttle).
+        self._last_timer_remote_publish = 0.0
         self._current_playing_name = ""
         self._current_playing_path = ""
         self._playlist_active = False

@@ -85,29 +85,51 @@ class MainWindowRemoteMixin:
             "loop_mode": self._playback_mode,
             "queued_jingles": self._queued_remote_jingles_summary(),
             "active_remote_queue": self._active_remote_queue_summary(),
+            "active_remote_queue_total": self._active_remote_queue_total(),
             "has_interrupted_queue": self._interrupted_remote_queue is not None,
+            "live_queue_owner": self._live_queue_owner(),
         }
 
+    def _live_queue_owner(self) -> str:
+        """Webapp username that started the live (playing or interrupted) remote queue, if any."""
+        if self._continuous_queue_is_remote:
+            return self._remote_queue_owner
+        if self._interrupted_remote_queue is not None:
+            return str(self._interrupted_remote_queue.get("owner_label", ""))
+        return ""
+
     def _queued_remote_jingles_summary(self) -> list[dict[str, Any]]:
+        # Runs on every status publish, so it must not do path lookups: names are
+        # resolved once when the entry is enqueued.
         summary: list[dict[str, Any]] = []
         for position, entry in enumerate(self._pending_remote_play_queue):
             if entry.get("kind") == "resume_queue":
                 name = "Resume interrupted queue"
             else:
-                record_index = self._record_index_for_path(entry["path"])
-                name = self._records[record_index].name if record_index is not None else Path(entry["path"]).stem
+                name = entry.get("name") or Path(entry["path"]).stem
             summary.append({"queue_id": entry["queue_id"], "name": name, "position": position})
         return summary
 
+    # A filtered Continuous queue can hold thousands of jingles; status is pushed
+    # several times a second, so only the next N go out (plus the total count).
+    _LIVE_QUEUE_SUMMARY_LIMIT = 100
+
+    def _active_remote_queue_bounds(self) -> tuple[list[int], int]:
+        if self._continuous_queue_is_remote:
+            return self._continuous_queue, max(0, self._continuous_queue_position)
+        if self._interrupted_remote_queue is not None:
+            snapshot = self._interrupted_remote_queue
+            return snapshot["queue_indices"], max(0, int(snapshot["position"]))
+        return [], 0
+
+    def _active_remote_queue_total(self) -> int:
+        queue, start = self._active_remote_queue_bounds()
+        return max(0, len(queue) - start)
+
     def _active_remote_queue_summary(self) -> list[dict[str, Any]]:
         """Upcoming items in the currently-live (playing or interrupted) remote queue, for the webapp's 'Live Queue' panel."""
-        if self._continuous_queue_is_remote:
-            indices = self._continuous_queue[self._continuous_queue_position :]
-        elif self._interrupted_remote_queue is not None:
-            snapshot = self._interrupted_remote_queue
-            indices = snapshot["queue_indices"][snapshot["position"] :]
-        else:
-            return []
+        queue, start = self._active_remote_queue_bounds()
+        indices = queue[start : start + self._LIVE_QUEUE_SUMMARY_LIMIT]
         summary: list[dict[str, Any]] = []
         for offset, record_index in enumerate(indices):
             name = self._records[record_index].name if 0 <= record_index < len(self._records) else "Unknown"
@@ -123,15 +145,7 @@ class MainWindowRemoteMixin:
         limit: int = 200,
         offset: int = 0,
     ) -> dict[str, Any]:
-        selected_categories = _normalize_tags(category)
-        indices = filter_jingle_records(
-            self._records,
-            search,
-            scope,
-            selected_categories,
-            category_mode,
-            self._recent_window_days,
-        )
+        indices = self._remote_filtered_indices(search, scope, category, category_mode)
         total = len(indices)
         page = indices[offset : offset + limit] if limit > 0 else indices
         items = []
@@ -148,6 +162,19 @@ class MainWindowRemoteMixin:
                 }
             )
         return {"total": total, "items": items}
+
+    def _remote_filtered_indices(
+        self, search: str = "", scope: str = "all", category: str = "", category_mode: str = "any"
+    ) -> list[int]:
+        """Record indices matching a webapp library filter, in the order the webapp pages them."""
+        return filter_jingle_records(
+            self._records,
+            search,
+            scope,
+            _normalize_tags(category),
+            category_mode,
+            self._recent_window_days,
+        )
 
     def remote_resolve_audio_path(self, path: str) -> Path | None:
         """Validate a path against the scanned library before streaming it to a browser."""
@@ -166,6 +193,7 @@ class MainWindowRemoteMixin:
         is_live_mode: bool = True,
         queue: list[str] | None = None,
         owner_label: str = "",
+        library_filter: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         record_index = self._record_index_for_path(path)
         if record_index is None:
@@ -175,7 +203,9 @@ class MainWindowRemoteMixin:
             return {"ok": False, "error": "missing_file"}
 
         if self._is_main_playback_active():
-            queue_id = self._enqueue_remote_play(path, loop_mode, is_live_mode, queue, owner_label)
+            queue_id = self._enqueue_remote_play(
+                path, record.name, loop_mode, is_live_mode, queue, owner_label, library_filter
+            )
             return {
                 "ok": True,
                 "queued": True,
@@ -183,7 +213,9 @@ class MainWindowRemoteMixin:
                 **self.remote_get_status(),
             }
 
-        started = self._dispatch_remote_play(record_index, path, loop_mode, is_live_mode, queue)
+        started = self._dispatch_remote_play(
+            record_index, path, loop_mode, is_live_mode, queue, owner_label, library_filter
+        )
         if not started:
             return {"ok": False, "error": "playback_failed"}
         return {"ok": True, **self.remote_get_status()}
@@ -202,10 +234,12 @@ class MainWindowRemoteMixin:
     def _enqueue_remote_play(
         self,
         path: str,
+        name: str,
         loop_mode: str,
         is_live_mode: bool,
         queue: list[str] | None,
         owner_label: str,
+        library_filter: dict[str, Any] | None = None,
     ) -> str:
         self._remote_queue_id_counter += 1
         queue_id = f"q{self._remote_queue_id_counter}"
@@ -214,9 +248,11 @@ class MainWindowRemoteMixin:
                 "queue_id": queue_id,
                 "kind": "play",
                 "path": path,
+                "name": name,
                 "loop_mode": loop_mode,
                 "is_live_mode": is_live_mode,
                 "queue": queue,
+                "library_filter": library_filter,
                 "owner_label": owner_label,
             }
         )
@@ -258,9 +294,31 @@ class MainWindowRemoteMixin:
         self._continuous_queue = resolved
         self._continuous_queue_position = position - 1
         self._continuous_queue_is_remote = True
+        # Ownership stays with whoever originally started the queue, not whoever resumed it.
+        self._remote_queue_owner = str(snapshot.get("owner_label", ""))
         started = self._play_next_continuous_record()
         self._publish_remote_state()
         return started
+
+    def remote_clear_live_queue(self, owner_label: str = "", is_admin: bool = False) -> dict[str, Any]:
+        """Abandon the live (playing or interrupted) remote queue. The jingle playing right
+        now finishes normally; nothing after it plays."""
+        has_queue = self._continuous_queue_is_remote or self._interrupted_remote_queue is not None
+        if not has_queue:
+            return {"ok": False, "error": "no_live_queue", **self.remote_get_status()}
+        if not is_admin and owner_label != self._live_queue_owner():
+            return {"ok": False, "error": "not_owner", **self.remote_get_status()}
+        if self._continuous_queue_is_remote:
+            self._reset_continuous_queue()
+        self._interrupted_remote_queue = None
+        self._pending_remote_play_queue = [
+            entry for entry in self._pending_remote_play_queue if entry.get("kind") != "resume_queue"
+        ]
+        self._publish_remote_state()
+        self._status.showMessage(
+            f"Live queue cleared by {owner_label}." if owner_label else "Live queue cleared."
+        )
+        return {"ok": True, **self.remote_get_status()}
 
     def remote_cancel_queued(self, queue_id: str, owner_label: str = "", is_admin: bool = False) -> bool:
         for index, entry in enumerate(self._pending_remote_play_queue):
@@ -284,6 +342,8 @@ class MainWindowRemoteMixin:
         loop_mode: str,
         is_live_mode: bool,
         queue: list[str] | None,
+        owner_label: str = "",
+        library_filter: dict[str, Any] | None = None,
     ) -> bool:
         self._on_stop_clicked()
         self._clear_playlist_state()
@@ -292,7 +352,7 @@ class MainWindowRemoteMixin:
         self._select_record_row(record_index)
 
         if self._playback_mode == "continuous":
-            started = self._start_remote_continuous_playback(record_index, queue)
+            started = self._start_remote_continuous_playback(record_index, queue, owner_label, library_filter)
         else:
             self._reset_continuous_queue()
             started = self._play_record(record_index)
@@ -317,21 +377,42 @@ class MainWindowRemoteMixin:
                 entry["loop_mode"],
                 entry["is_live_mode"],
                 entry.get("queue"),
+                entry.get("owner_label", ""),
+                entry.get("library_filter"),
             ):
                 return
         self._publish_remote_state()
 
     def _start_remote_continuous_playback(
-        self, record_index: int, queue: list[str] | None
+        self,
+        record_index: int,
+        queue: list[str] | None,
+        owner_label: str = "",
+        library_filter: dict[str, Any] | None = None,
     ) -> bool:
         """Start continuous playback ordered by the remote caller's own filtered
         list (*queue*, a list of paths) rather than the desktop table's current
         filter, so a remote user's continuous playback advances through what
         they see. Falls back to the desktop's visible order when no queue is
-        supplied (e.g. an older webclient)."""
-        if queue:
-            resolved: list[int] = []
-            target_position = -1
+        supplied (e.g. an older webclient).
+
+        *library_filter* (search/scope/category/category_mode) is preferred over
+        *queue*: *queue* is only the browser's visible page, while the filter
+        rebuilds every matching jingle across all pages, in the same order."""
+        resolved: list[int] = []
+        target_position = -1
+        if isinstance(library_filter, dict):
+            resolved = self._remote_filtered_indices(
+                str(library_filter.get("search", "") or ""),
+                str(library_filter.get("scope", "all") or "all"),
+                str(library_filter.get("category", "") or ""),
+                str(library_filter.get("category_mode", "any") or "any"),
+            )
+            target_position = resolved.index(record_index) if record_index in resolved else -1
+        if target_position < 0 and queue:
+            # No filter (older webclient), or the library changed so the filter no
+            # longer matches the clicked jingle: fall back to the visible page.
+            resolved = []
             for queued_path in queue:
                 queued_index = self._record_index_for_path(queued_path)
                 if queued_index is None:
@@ -339,12 +420,13 @@ class MainWindowRemoteMixin:
                 if queued_index == record_index:
                     target_position = len(resolved)
                 resolved.append(queued_index)
-            if resolved and target_position >= 0:
-                self._continuous_queue = resolved
-                self._continuous_queue_position = target_position - 1
-                self._continuous_queue_is_remote = True
-                self._interrupted_remote_queue = None
-                return self._play_next_continuous_record()
+        if resolved and target_position >= 0:
+            self._continuous_queue = resolved
+            self._continuous_queue_position = target_position - 1
+            self._continuous_queue_is_remote = True
+            self._remote_queue_owner = owner_label
+            self._interrupted_remote_queue = None
+            return self._play_next_continuous_record()
 
         return self._start_continuous_playback()
 

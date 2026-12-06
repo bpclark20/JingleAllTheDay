@@ -57,7 +57,7 @@ WebSocket endpoint: `wss://<jingleserver>/agent/connect`.
    { "type": "command", "id": 42, "action": "play", "kwargs": { "path": "...", "loop_mode": "off", "live": true } }
    ```
    Actions: `play`, `toggle_pause`, `stop`, `set_loop_mode`, `set_live_mode`,
-   `get_library`, `get_audio` (see [Audio streaming](#audio-streaming-guest-local-preview-works-offline-too)
+   `cancel_queued`, `resume_queue`, `clear_live_queue`, `get_library`, `get_audio` (see [Audio streaming](#audio-streaming-guest-local-preview-works-offline-too)
    for why `get_audio` doesn't use the normal response shape).
 
    **desktop → jingleserver** (JSON text): a matching reply
@@ -162,6 +162,11 @@ if the agent doesn't answer in time.
   advances through what that client sees, rather than whatever is currently
   filtered in the desktop app's own library table. Omitting it falls back to the
   desktop table's visible order.
+  `library_filter` (optional, `{ "search", "scope", "category", "category_mode" }`,
+  same meaning as `GET /api/library`) is preferred over `queue`: `queue` only
+  holds the caller's visible page, while the filter lets the desktop queue every
+  matching jingle across all pages in the same order. `queue` is the fallback if
+  the clicked jingle doesn't match the filter.
   For non-admin users, `live` is always overridden server-side to the host's
   actual current `is_live_mode` (guests can never force real Live/Preview
   routing, even via a crafted request).
@@ -174,6 +179,11 @@ if the agent doesn't answer in time.
   requesting `live: true` while the host isn't already Live is rejected
   (`403`); anything else is acknowledged as a no-op affecting only the
   caller's own local UI state.
+- `POST /api/playback/clear_live_queue` — no body. Abandons the live remote
+  queue (playing or interrupted-awaiting-resume): the jingle playing right now
+  finishes normally, then playback stops. Allowed only for the user who started
+  the queue (the status object's `live_queue_owner`) or an admin; anyone else
+  gets `403`. `{ "ok": false, "error": "no_live_queue" }` if there is nothing to clear.
 
 ### Audio streaming (guest local preview, works offline too)
 
@@ -296,6 +306,10 @@ while no jingle machine is connected.
 | `position_seconds`  | number  | Current playback position                 |
 | `duration_seconds`  | number  | Clip/track duration                        |
 | `loop_mode`         | string  | `off`, `loop`, `continuous`                |
+| `active_remote_queue` | array | Upcoming items of the live remote queue, at most the next 100 (`{position, name, current}`) |
+| `active_remote_queue_total` | number | Total upcoming items in the live remote queue |
+| `has_interrupted_queue` | bool | A remote queue was interrupted and can be resumed |
+| `live_queue_owner`  | string  | Username that started the live queue, `""` if none |
 
 ## Scope / limitations
 

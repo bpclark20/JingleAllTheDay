@@ -46,7 +46,6 @@ class RemoteCommand:
         self.action = action
         self.kwargs = kwargs
         self.result: dict[str, Any] = {"ok": False, "error": "not_handled"}
-        self.done = threading.Event()
 
 
 class RemoteServerBridge(QObject):
@@ -61,11 +60,17 @@ class RemoteServerBridge(QObject):
         # form (slot, connection type) is valid at runtime and required here.
         self._command_ready.connect(self._handle_command, Qt.ConnectionType.BlockingQueuedConnection)  # pyright: ignore[reportCallIssue]
 
-    def execute(self, action: str, timeout: float = 5.0, **kwargs: Any) -> dict[str, Any]:
-        """Called from the relay thread; blocks until the main thread has handled it."""
+    def execute(self, action: str, **kwargs: Any) -> dict[str, Any]:
+        """Called from a relay worker thread; blocks until the main thread has handled it.
+
+        There is deliberately no timeout: with a BlockingQueuedConnection, emit()
+        itself doesn't return until the slot has finished, however long that takes.
+        (A timeout couldn't cancel the command anyway; once handed to the main
+        thread it will run.) jingleserver's own command timeout is what reports a
+        slow agent to the browser.
+        """
         cmd = RemoteCommand(action, **kwargs)
         self._command_ready.emit(cmd)
-        cmd.done.wait(timeout)
         return cmd.result
 
     def _handle_command(self, cmd: RemoteCommand) -> None:
@@ -78,6 +83,7 @@ class RemoteServerBridge(QObject):
                     bool(cmd.kwargs.get("live", cmd.kwargs.get("is_live_mode", True))),
                     queue=cmd.kwargs.get("queue"),
                     owner_label=cmd.kwargs.get("owner_label", ""),
+                    library_filter=cmd.kwargs.get("library_filter"),
                 )
             elif cmd.action == "cancel_queued":
                 cancelled = mw.remote_cancel_queued(
@@ -86,6 +92,11 @@ class RemoteServerBridge(QObject):
                     is_admin=bool(cmd.kwargs.get("is_admin", False)),
                 )
                 cmd.result = {"ok": cancelled, **mw.remote_get_status()}
+            elif cmd.action == "clear_live_queue":
+                cmd.result = mw.remote_clear_live_queue(
+                    owner_label=cmd.kwargs.get("owner_label", ""),
+                    is_admin=bool(cmd.kwargs.get("is_admin", False)),
+                )
             elif cmd.action == "resume_queue":
                 cmd.result = mw.remote_resume_interrupted_queue(
                     owner_label=cmd.kwargs.get("owner_label", ""),
@@ -105,8 +116,6 @@ class RemoteServerBridge(QObject):
                 cmd.result = {"ok": False, "error": f"unknown action: {cmd.action}"}
         except Exception as exc:  # noqa: BLE001 - surface any failure back to jingleserver
             cmd.result = {"ok": False, "error": str(exc)}
-        finally:
-            cmd.done.set()
 
 
 class RemoteServerState:
@@ -292,6 +301,8 @@ class RemoteRelayClient:
         self._main_task: asyncio.Task[None] | None = None
         self._ws: Any = None
         self._send_lock: asyncio.Lock | None = None
+        self._command_lock: asyncio.Lock | None = None
+        self._command_tasks: set[asyncio.Future[None]] = set()
         self._offline_ack: asyncio.Event | None = None
 
     def is_running(self) -> bool:
@@ -394,6 +405,7 @@ class RemoteRelayClient:
                     # so every send() call funnels through this one lock for this connection's lifetime.
                     send_lock = asyncio.Lock()
                     self._send_lock = send_lock
+                    self._command_lock = asyncio.Lock()
                     self._offline_ack = asyncio.Event()
                     self._ws = ws
                     try:
@@ -429,9 +441,51 @@ class RemoteRelayClient:
             if action == "get_audio":
                 asyncio.ensure_future(self._stream_audio(ws, send_lock, req_id, str(kwargs.get("path", ""))))
                 continue
-            result = self._dispatch(message)
+            task = asyncio.ensure_future(self._dispatch_and_reply(ws, send_lock, req_id, message))
+            # The loop only keeps weak references to tasks; hold one until it finishes.
+            self._command_tasks.add(task)
+            task.add_done_callback(self._command_tasks.discard)
+
+    async def _dispatch_and_reply(self, ws: Any, send_lock: Any, req_id: Any, message: dict[str, Any]) -> None:
+        # Commands block on the Qt main thread (BlockingQueuedConnection); run them on a
+        # worker thread so status pushes and audio streaming on this loop keep flowing.
+        # Bridge commands still execute one at a time, in order, on the main thread.
+        command_lock = self._command_lock
+        if command_lock is None:
+            return
+        async with command_lock:  # asyncio locks are FIFO, so commands keep their arrival order
+            result = await self._run_in_daemon_thread(self._dispatch, message)
+        try:
             async with send_lock:
                 await ws.send(json.dumps({"type": "response", "id": req_id, "data": result}))
+        except Exception:  # connection dropped while the command ran; the server already gave up
+            pass
+
+    @staticmethod
+    async def _run_in_daemon_thread(func: Callable[..., Any], *args: Any) -> Any:
+        """Like run_in_executor, but on a daemon thread: a command still blocked on the Qt
+        main thread at app exit must not keep the interpreter alive."""
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[Any] = loop.create_future()
+
+        def deliver(setter: Callable[[Any], None], value: Any) -> None:
+            if not future.done():
+                setter(value)
+
+        def worker() -> None:
+            try:
+                value = func(*args)
+            except BaseException as exc:  # noqa: BLE001 - hand any failure back to the loop
+                setter, value = future.set_exception, exc
+            else:
+                setter = future.set_result
+            try:
+                loop.call_soon_threadsafe(deliver, setter, value)
+            except RuntimeError:  # loop already closed (going offline)
+                pass
+
+        threading.Thread(target=worker, name="jatd-remote-command", daemon=True).start()
+        return await future
 
     async def _stream_audio(self, ws: Any, send_lock: Any, req_id: Any, path: str) -> None:
         """Stream a jingle's audio to jingleserver in chunks so browser preview starts immediately

@@ -35,6 +35,25 @@ class CacheIdentityTests(unittest.TestCase):
         self.assertIsNone(cache.find_manifest_item("not-a-cache-id"))
         self.assertIsNone(cache.find_manifest_item("0" * 64))
 
+    def test_manifest_index_rebuilds_when_manifest_is_rewritten(self) -> None:
+        first = {"name": "First", "path": r"C:\Jingles\First.mp3"}
+        second = {"name": "Second", "path": r"C:\Jingles\Second.mp3"}
+        cache.write_manifest([first])
+        first_id = cache.cache_id_for_path(first["path"])
+        second_id = cache.cache_id_for_path(second["path"])
+
+        self.assertEqual(cache.find_manifest_item(first_id), first)
+        self.assertIsNone(cache.find_manifest_item(second_id))
+
+        cache.write_manifest([second])
+
+        self.assertIsNone(cache.find_manifest_item(first_id))
+        self.assertEqual(cache.find_manifest_item(second_id), second)
+
+    def test_manifest_index_is_empty_without_a_manifest(self) -> None:
+        self.assertEqual(cache.manifest_index(), {})
+        self.assertIsNone(cache.find_manifest_item("0" * 64))
+
     def test_offline_library_filtering_matches_search_scope_and_paging(self) -> None:
         items = [
             {"name": "Morning News", "path": r"C:\Jingles\News.wav", "categories": ["News"]},

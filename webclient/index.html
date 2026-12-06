@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>JingleAllTheDay Remote</title>
-  <link rel="stylesheet" href="styles.css?v=20260907-3" />
+  <link rel="stylesheet" href="styles.css?v=20261206-2" />
 </head>
 <body>
   <div id="login-screen" class="modal">
@@ -57,7 +57,10 @@
     </section>
 
     <section id="live-queue-panel" class="up-next-panel hidden">
-      <div class="up-next-title">Live Queue</div>
+      <div class="up-next-header">
+        <div class="up-next-title">Live Queue</div>
+        <button id="live-queue-clear-btn" class="pager-btn live-queue-clear-btn hidden">Clear</button>
+      </div>
       <ul id="live-queue-list" class="up-next-list"></ul>
     </section>
 
@@ -116,7 +119,7 @@
     </section>
   </div>
 
-  <script src="app.js?v=20260907-2"></script>
+  <script src="app.js?v=20261206-2"></script>
 </body>
 </html>
 

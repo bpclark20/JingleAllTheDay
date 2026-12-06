@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -279,6 +281,7 @@ class MainWindowPlaybackMixin:
         self._continuous_queue = []
         self._continuous_queue_position = -1
         self._continuous_queue_is_remote = False
+        self._remote_queue_owner = ""
 
     def _interrupt_active_remote_queue_for_local_play(self) -> None:
         """If a remote 'My Queue' send is currently playing, snapshot it for later resume
@@ -289,8 +292,10 @@ class MainWindowPlaybackMixin:
             self._interrupted_remote_queue = {
                 "queue_indices": list(self._continuous_queue),
                 "position": self._continuous_queue_position,
+                "owner_label": self._remote_queue_owner,
             }
         self._continuous_queue_is_remote = False
+        self._remote_queue_owner = ""
         self._playback_mode = "off"
         self._refresh_playback_mode_button()
         self._apply_player_loop_mode()
@@ -609,7 +614,12 @@ class MainWindowPlaybackMixin:
         if not self._slider_pressed:
             self._position_slider.setValue(max(0, position_ms))
         self._update_time_label(position_ms, duration_ms)
-        self._publish_remote_state()
+        # This timer ticks every 30 ms, but the relay only pushes status every 250 ms;
+        # building the status (incl. the Live Queue summary) on every tick wastes UI time.
+        now = time.monotonic()
+        if now - self._last_timer_remote_publish >= 0.2:
+            self._last_timer_remote_publish = now
+            self._publish_remote_state()
 
     def _seek_main_engine_to(self, position_ms: int) -> None:
         if self._main_playback_engine is None:
@@ -1063,21 +1073,38 @@ class MainWindowPlaybackMixin:
             if self._pending_remote_play_queue:
                 self._dispatch_next_pending_remote_play()
 
-    def _record_index_for_path(self, path_text: str) -> int | None:
-        target = Path(path_text)
-        try:
-            target = target.resolve()
-        except Exception:
-            target = Path(path_text)
-        for index, record in enumerate(self._records):
-            candidate = record.path
-            try:
-                candidate = candidate.resolve()
-            except Exception:
-                pass
-            if candidate == target:
-                return index
+    @staticmethod
+    def _path_key(path: Any) -> str:
+        return os.path.normcase(os.path.normpath(str(path)))
+
+    def _lookup_record_index_by_key(self, key: str) -> int | None:
+        index = self._record_index_by_path.get(key)
+        if index is not None and 0 <= index < len(self._records) and self._path_key(self._records[index].path) == key:
+            return index
         return None
+
+    def _record_index_for_path(self, path_text: str) -> int | None:
+        """O(1) path -> record index. The map is rebuilt lazily (string ops only, no
+        filesystem calls) whenever a lookup misses or finds a stale entry, so it stays
+        correct across library rescans and renames without hooking every mutation."""
+        if not path_text:
+            return None
+        key = self._path_key(path_text)
+        index = self._lookup_record_index_by_key(key)
+        if index is not None:
+            return index
+        self._record_index_by_path = {self._path_key(record.path): i for i, record in enumerate(self._records)}
+        index = self._lookup_record_index_by_key(key)
+        if index is not None:
+            return index
+        # Last resort: the caller's path may be relative or go through a link.
+        try:
+            resolved_key = self._path_key(Path(path_text).resolve())
+        except Exception:
+            return None
+        if resolved_key == key:
+            return None
+        return self._lookup_record_index_by_key(resolved_key)
 
     def start_playlist_playback(
         self,
