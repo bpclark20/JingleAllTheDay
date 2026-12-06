@@ -49,6 +49,22 @@ def _public_library_response(data: dict[str, Any]) -> dict[str, Any]:
     return response
 
 
+def _normalize_search_text(text: str) -> str:
+    """Casefold and keep only letters/digits, so "Can't" and "cant" compare equal.
+
+    Mirrors app_helpers.normalize_search_text in the desktop app.
+    """
+    return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+
+def _search_matches(query: str, fields: list[str]) -> bool:
+    normalized_query = _normalize_search_text(query)
+    if not normalized_query:
+        plain_query = query.strip().casefold()
+        return any(plain_query in field.casefold() for field in fields)
+    return any(normalized_query in _normalize_search_text(field) for field in fields)
+
+
 def _offline_library_items(
     items: list[dict[str, Any]],
     search: str,
@@ -73,14 +89,14 @@ def _offline_library_items(
                 continue
         if query:
             if scope == "name":
-                haystack = name
+                fields = [name]
             elif scope == "tag":
-                haystack = " ".join(categories)
+                fields = categories
             elif scope == "path":
-                haystack = path
+                fields = [path]
             else:
-                haystack = " ".join([name, *categories, path])
-            if query not in haystack.casefold():
+                fields = [name, *categories, path]
+            if not _search_matches(query, fields):
                 continue
         filtered.append(item)
     start = max(0, offset)

@@ -1,3 +1,9 @@
+## 2.1.2.120626
+- Search (desktop and web app) now ignores apostrophes, punctuation and spacing, so "cant" finds "Can't Stop" and "didn't" finds "Didnt Know". Search was already case-insensitive and still is.
+- New Output strip to the right of the jingle list: main volume fader, stereo level meter with dB scale (green to yellow to red; click a meter to reset its peak hold), and Live/Preview and Mute toggles. Replaces the old bottom-row Mode button, volume slider and Mute button.
+- On Windows, selection and highlight colors now follow your Windows accent color (Settings > Personalization > Colors). Other platforms keep the built-in colors.
+- New Tools > Appearance > Appearance Options: customize window colors (separately for Light and Dark mode) and the color of every button state. Includes ready-made templates (Default, High Contrast, Ocean, Forest, Sunset, Slate); text colors are switched to black or white automatically if a choice would be hard to read. Choices are saved between restarts.
+- Jingle Edit and Sequencer buttons now use the same themed colors as the main window.
 ## 2.1.1.120326
 - Fixed a 1-3 second freeze when switching back to the app from another window. The app was re-applying its whole theme on every focus change; it now only does so when the Windows light/dark setting actually changed.
 - New right-click option on a jingle: "Show in File Explorer" opens the jingle's folder with the file selected.

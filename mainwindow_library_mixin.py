@@ -15,6 +15,7 @@ from app_helpers import (
     format_size_label as _format_size_label,
     normalize_tags as _normalize_tags,
     probe_duration_seconds as _probe_duration_seconds,
+    search_matches as _search_matches,
     tags_to_text as _tags_to_text,
 )
 from app_settings import read_bool, write_bool
@@ -71,27 +72,18 @@ def filter_jingle_records(
                     continue
 
         if query:
+            tags_for_search = list(record.categories)
+            if is_recent:
+                tags_for_search.append(RESERVED_INTERNAL_TAG_RECENT)
             if search_scope == "name":
-                haystack = record.name.casefold()
+                fields = [record.name]
             elif search_scope == "tag":
-                tags_for_search = list(record.categories)
-                if is_recent:
-                    tags_for_search.append(RESERVED_INTERNAL_TAG_RECENT)
-                haystack = _tags_to_text(tags_for_search).casefold()
+                fields = tags_for_search
             elif search_scope == "path":
-                haystack = str(record.path).casefold()
+                fields = [str(record.path)]
             else:
-                tags_for_search = list(record.categories)
-                if is_recent:
-                    tags_for_search.append(RESERVED_INTERNAL_TAG_RECENT)
-                haystack = " ".join(
-                    [
-                        record.name,
-                        _tags_to_text(tags_for_search),
-                        str(record.path),
-                    ]
-                ).casefold()
-            if query not in haystack:
+                fields = [record.name, *tags_for_search, str(record.path)]
+            if not _search_matches(query, fields):
                 continue
 
         visible.append(index)

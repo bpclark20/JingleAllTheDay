@@ -864,8 +864,22 @@
 
   let searchDebounce = null;
 
+  // Lowercase and keep only letters/digits, so "Can't" and "cant" compare equal.
+  function normalizeSearchText(text) {
+    return String(text).toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  }
+
+  function searchMatches(query, fields) {
+    const normalizedQuery = normalizeSearchText(query);
+    if (!normalizedQuery) {
+      const plainQuery = query.trim().toLocaleLowerCase();
+      return fields.some((field) => String(field).toLocaleLowerCase().includes(plainQuery));
+    }
+    return fields.some((field) => normalizeSearchText(field).includes(normalizedQuery));
+  }
+
   function filterOfflineLibrary(items, query, scope, categories, mode, limit, offset) {
-    const search = query.trim().toLocaleLowerCase();
+    const search = query.trim();
     const wantedCategories = categories.map((entry) => entry.toLocaleLowerCase()).filter(Boolean);
     const matches = items.filter((item) => {
       const itemCategories = (item.categories || []).map((entry) => String(entry).toLocaleLowerCase());
@@ -877,13 +891,13 @@
         }
       }
       if (search) {
-        const haystack =
+        const fields =
           scope === "name"
-            ? item.name || ""
+            ? [item.name || ""]
             : scope === "tag"
-            ? (item.categories || []).join(" ")
-            : [item.name || "", ...(item.categories || [])].join(" ");
-        if (!haystack.toLocaleLowerCase().includes(search)) {
+            ? item.categories || []
+            : [item.name || "", ...(item.categories || [])];
+        if (!searchMatches(search, fields)) {
           return false;
         }
       }

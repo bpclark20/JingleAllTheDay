@@ -188,14 +188,14 @@ The current build spec is stored in `JingleAllTheDay.spec`.
   - `Play Selected` toggles to `Stop Selected` while a sample is playing.
   - `Loop On/Off` controls continuous repeat until playback is stopped.
 	- When playback reaches the end naturally, status updates to `Playback finished`.
-	- The `Output` strip to the right of the jingle list holds the main volume fader, a stereo level meter (click a meter to reset its peak hold), and two toggles:
+	- The `Output` strip to the right of the jingle list holds the main volume fader, a stereo level meter that runs green (quiet) to yellow to red (loud) (click a meter to reset its peak hold), and two toggles:
 		- `Live/Preview` switches playback between your Live and Preview output devices; the fader shows that mode's volume.
 		- `Mute/Unmute` silences the main output.
 
 - Appearance (`Tools > Appearance`):
 	- `Follow System`, `Light`, or `Dark` mode.
 	- On Windows, selection and highlight colors follow the accent color from Settings > Personalization > Colors (switch back to the app after changing it). Other platforms keep the built-in colors.
-	- `Appearance Options...` customizes window colors (separately for Light and Dark mode) and the color of every button state (Play/Pause/Resume, Stop, Mute, Loop, Live/Preview). Choices are saved between restarts; `Reset All to Defaults` restores the original look.
+	- `Appearance Options...` offers ready-made templates (Default, High Contrast, Ocean, Forest, Sunset, Slate) and customizes window colors (separately for Light and Dark mode) and the color of every button state (Play/Pause/Resume, Stop, Mute, Loop, Live/Preview). Text colors are checked automatically and switched to black or white if a choice would be hard to read. Choices are saved between restarts; `Reset All to Defaults` restores the original look.
 
 - Sample Pads:
 	- Right-click a jingle and use `Send to Sample Pad` to assign it to pad 1-8.

@@ -38,7 +38,7 @@ _DEFAULT_WINDOW_COLORS: dict[str, dict[str, str]] = {
         "text": "#191919",
         "button": "#efefef",
         "button_text": "#1a1a1a",
-        "accent": "#2b79df",
+        "accent": "#2a70d0",
         "strip_bg": "#e8ebee",
         "strip_border": "#b9b9b9",
     },
@@ -49,7 +49,7 @@ _DEFAULT_WINDOW_COLORS: dict[str, dict[str, str]] = {
         "text": "#e8e8e8",
         "button": "#3a3a3a",
         "button_text": "#f2f2f2",
-        "accent": "#4678dc",
+        "accent": "#4270d6",
         "strip_bg": "#161c21",
         "strip_border": "#3a464d",
     },
@@ -99,8 +99,43 @@ def luma(color: QColor) -> float:
     return 0.2126 * color.redF() + 0.7152 * color.greenF() + 0.0722 * color.blueF()
 
 
+MIN_TEXT_CONTRAST = 4.5  # WCAG AA for normal text.
+_DARK_TEXT = "#111111"
+_LIGHT_TEXT = "#ffffff"
+
+
+def _channel_linear(value: float) -> float:
+    return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+
+
+def relative_luminance(color: QColor) -> float:
+    return (
+        0.2126 * _channel_linear(color.redF())
+        + 0.7152 * _channel_linear(color.greenF())
+        + 0.0722 * _channel_linear(color.blueF())
+    )
+
+
+def contrast_ratio(a: QColor, b: QColor) -> float:
+    la, lb = relative_luminance(a), relative_luminance(b)
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
+
 def contrast_text(color: QColor) -> QColor:
-    return QColor("#111111") if luma(color) > 0.6 else QColor("#ffffff")
+    """Near-black or white, whichever reads better on *color*."""
+    dark, light = QColor(_DARK_TEXT), QColor(_LIGHT_TEXT)
+    return dark if contrast_ratio(dark, color) >= contrast_ratio(light, color) else light
+
+
+def ensure_readable(text: QColor, *backgrounds: QColor, minimum: float = MIN_TEXT_CONTRAST) -> QColor:
+    """Keep *text* if it meets *minimum* contrast on every background, else pick black/white."""
+    if not backgrounds:
+        return text
+    if min(contrast_ratio(text, bg) for bg in backgrounds) >= minimum:
+        return text
+    candidates = (QColor(_DARK_TEXT), QColor(_LIGHT_TEXT))
+    return max(candidates, key=lambda c: min(contrast_ratio(c, bg) for bg in backgrounds))
 
 
 def mix(a: QColor, b: QColor, t: float) -> QColor:
@@ -199,7 +234,18 @@ class ThemeSettings:
                     resolved[key] = accent
                     continue
             resolved[key] = QColor(default)
+        # Whatever the overrides or template, text must stay readable.
+        resolved["text"] = ensure_readable(
+            resolved["text"], resolved["window"], resolved["base"], resolved["alternate_base"]
+        )
+        resolved["button_text"] = ensure_readable(resolved["button_text"], resolved["button"])
         return resolved
+
+    def apply_template(self, template: "ThemeTemplate") -> None:
+        """Replace all custom colors with *template*'s (accent following is kept)."""
+        self.light = dict(template.light)
+        self.dark = dict(template.dark)
+        self.buttons = dict(template.buttons)
 
     def button(self, key: str) -> str:
         override = _valid_color(self.buttons.get(key, ""))
@@ -207,6 +253,127 @@ class ThemeSettings:
 
     def button_style(self, key: str) -> str:
         return button_stylesheet(self.button(key))
+
+
+@dataclass(frozen=True)
+class ThemeTemplate:
+    name: str
+    description: str
+    light: dict[str, str] = field(default_factory=dict)
+    dark: dict[str, str] = field(default_factory=dict)
+    buttons: dict[str, str] = field(default_factory=dict)
+
+
+# Every template sets full Light and Dark sets with AA-contrast text, and button
+# colors dark/saturated enough for white (or black) labels. ensure_readable() is a
+# second line of defence. Templates that leave "accent" out keep the Windows accent.
+THEME_TEMPLATES: tuple[ThemeTemplate, ...] = (
+    ThemeTemplate("Default", "Built-in colors; accent follows Windows when enabled."),
+    ThemeTemplate(
+        "High Contrast",
+        "Maximum contrast: pure backgrounds, bold text and strong button colors.",
+        light={
+            "window": "#ffffff", "base": "#ffffff", "alternate_base": "#ececec",
+            "text": "#000000", "button": "#e0e0e0", "button_text": "#000000",
+            "accent": "#0040c0", "strip_bg": "#f2f2f2", "strip_border": "#000000",
+        },
+        dark={
+            "window": "#000000", "base": "#000000", "alternate_base": "#1a1a1a",
+            "text": "#ffffff", "button": "#262626", "button_text": "#ffffff",
+            "accent": "#ffd400", "strip_bg": "#0a0a0a", "strip_border": "#ffffff",
+        },
+        buttons={
+            "play_stopped": "#006b1f", "play_playing": "#b34700", "play_paused": "#0033a0",
+            "stop": "#b00000", "mute_off": "#333333", "mute_on": "#000000",
+            "loop_on": "#0033a0", "loop_continuous": "#b34700",
+            "mode_live": "#b00000", "mode_preview": "#0033a0",
+        },
+    ),
+    ThemeTemplate(
+        "Ocean",
+        "Cool blues and teals.",
+        light={
+            "window": "#eef4f8", "base": "#ffffff", "alternate_base": "#e3eef5",
+            "text": "#102a3a", "button": "#dbe8f1", "button_text": "#102a3a",
+            "accent": "#0b6fa4", "strip_bg": "#dde9f2", "strip_border": "#9bb7cb",
+        },
+        dark={
+            "window": "#0f1c26", "base": "#0a141b", "alternate_base": "#13232f",
+            "text": "#dcecf5", "button": "#1b3242", "button_text": "#e6f2f9",
+            "accent": "#3fa9d8", "strip_bg": "#0b1820", "strip_border": "#2a4a60",
+        },
+        buttons={
+            "play_stopped": "#00796b", "play_playing": "#e65100", "play_paused": "#01579b",
+            "stop": "#c62828", "mute_off": "#37596e", "mute_on": "#50728a",
+            "loop_on": "#01579b", "loop_continuous": "#ef6c00",
+            "mode_live": "#b71c1c", "mode_preview": "#0277bd",
+        },
+    ),
+    ThemeTemplate(
+        "Forest",
+        "Muted greens and earth tones.",
+        light={
+            "window": "#f1f4ee", "base": "#ffffff", "alternate_base": "#e8eee3",
+            "text": "#1d2a1a", "button": "#e0e8da", "button_text": "#1d2a1a",
+            "accent": "#3f7d3a", "strip_bg": "#e2e9dc", "strip_border": "#a3b59a",
+        },
+        dark={
+            "window": "#172015", "base": "#10170f", "alternate_base": "#1c271a",
+            "text": "#e2ebdc", "button": "#26351f", "button_text": "#e8f0e2",
+            "accent": "#7cbf6b", "strip_bg": "#121a10", "strip_border": "#3a5232",
+        },
+        buttons={
+            "play_stopped": "#2e7d32", "play_playing": "#a15c00", "play_paused": "#33691e",
+            "stop": "#a52a2a", "mute_off": "#4e5d44", "mute_on": "#637459",
+            "loop_on": "#33691e", "loop_continuous": "#a15c00",
+            "mode_live": "#a52a2a", "mode_preview": "#2f6b5e",
+        },
+    ),
+    ThemeTemplate(
+        "Sunset",
+        "Warm oranges, plums and sand.",
+        light={
+            "window": "#fbf3ec", "base": "#ffffff", "alternate_base": "#f7e9dc",
+            "text": "#2e1a12", "button": "#f2e1d2", "button_text": "#2e1a12",
+            "accent": "#c4501e", "strip_bg": "#f3e4d6", "strip_border": "#cfa98c",
+        },
+        dark={
+            "window": "#221713", "base": "#1a110e", "alternate_base": "#2a1c17",
+            "text": "#f4e4d8", "button": "#3a2620", "button_text": "#f8eae0",
+            "accent": "#f08a4b", "strip_bg": "#1c120f", "strip_border": "#5a3a2c",
+        },
+        buttons={
+            "play_stopped": "#2e7d32", "play_playing": "#c63d12", "play_paused": "#6a1b9a",
+            "stop": "#b71c1c", "mute_off": "#5d4037", "mute_on": "#795548",
+            "loop_on": "#6a1b9a", "loop_continuous": "#c63d12",
+            "mode_live": "#b71c1c", "mode_preview": "#6a1b9a",
+        },
+    ),
+    ThemeTemplate(
+        "Slate",
+        "Neutral grey-blue, low saturation, easy on the eyes.",
+        light={
+            "window": "#eceff4", "base": "#ffffff", "alternate_base": "#e5e9f0",
+            "text": "#242933", "button": "#dde2ea", "button_text": "#242933",
+            "accent": "#5e81ac", "strip_bg": "#e1e6ee", "strip_border": "#a8b2c2",
+        },
+        dark={
+            "window": "#2e3440", "base": "#242933", "alternate_base": "#333a47",
+            "text": "#eceff4", "button": "#3b4252", "button_text": "#eceff4",
+            "accent": "#88c0d0", "strip_bg": "#242933", "strip_border": "#4c566a",
+        },
+        buttons={
+            "play_stopped": "#4f7a3a", "play_playing": "#a65c1a", "play_paused": "#4c6a92",
+            "stop": "#a5393f", "mute_off": "#4c566a", "mute_on": "#616e88",
+            "loop_on": "#4c6a92", "loop_continuous": "#a65c1a",
+            "mode_live": "#a5393f", "mode_preview": "#4c6a92",
+        },
+    ),
+)
+
+
+def template_by_name(name: str) -> ThemeTemplate | None:
+    return next((t for t in THEME_TEMPLATES if t.name == name), None)
 
 
 _ACTIVE_THEME = ThemeSettings()

@@ -7,7 +7,7 @@ from typing import Callable
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from mixer_widgets import DbScaleWidget, PeakMeterWidget, meter_color_for_level
+from mixer_widgets import DbScaleWidget, PeakMeterWidget
 from theme_colors import contrast_text, mix
 
 _METER_W = 12
@@ -41,6 +41,8 @@ class _StripLane(QtWidgets.QWidget):
         self.meter_left.setToolTip("Output Left (click to reset peak hold)")
         self.meter_right = PeakMeterWidget(height, "#90caf9", self)
         self.meter_right.setToolTip("Output Right (click to reset peak hold)")
+        self.meter_left.set_gradient_mode(True)
+        self.meter_right.set_gradient_mode(True)
         self.db_scale = DbScaleWidget(height, self)
         self.slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Vertical, self)
         self.slider.setRange(0, 100)
@@ -77,7 +79,6 @@ class MainOutputStrip(QtWidgets.QFrame):
         self.setFixedWidth(_LANE_W + 28)
         self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed, QtWidgets.QSizePolicy.Policy.Expanding)
         self._meter_source = meter_source
-        self._meter_base_color = "#42a5f5"
 
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
@@ -125,7 +126,6 @@ class MainOutputStrip(QtWidgets.QFrame):
     def apply_theme(self, colors: dict[str, QtGui.QColor]) -> None:
         background = colors["strip_bg"]
         border = colors["strip_border"]
-        accent = colors["accent"]
         foreground = contrast_text(background)
         label = mix(foreground, background, 0.25)
         dim = mix(foreground, background, 0.5)
@@ -138,7 +138,6 @@ class MainOutputStrip(QtWidgets.QFrame):
         self.mode_label.setStyleSheet(f"color: {label.name()};")
         self.value_label.setStyleSheet(f"color: {label.name()};")
         self.db_scale.set_colors(label, dim, label)
-        self._meter_base_color = accent.name()
 
     def _refresh_meters(self) -> None:
         window = self.window()
@@ -150,10 +149,9 @@ class MainOutputStrip(QtWidgets.QFrame):
             left, right = 0.0, 0.0
         left = max(0.0, min(1.0, float(left)))
         right = max(0.0, min(1.0, float(right)))
+        # Meters use a fixed green -> yellow -> red gradient; only the fader follows the accent.
         self.meter_left.set_level(left)
-        self.meter_left.set_bar_color(meter_color_for_level(left, self._meter_base_color))
         self.meter_right.set_level(right)
-        self.meter_right.set_bar_color(meter_color_for_level(right, self._meter_base_color))
 
     def _show_drag_feedback(self, value: int) -> None:
         slider = self.volume_slider

@@ -128,6 +128,7 @@ class PeakMeterWidget(QtWidgets.QWidget):
         self._peak_hold = 0.0
         self._bar_color = QtGui.QColor(color)
         self._hold_color = QtGui.QColor("#fff59d")
+        self._gradient = False
         self.setFixedWidth(12)
         self.setFixedHeight(strip_height)
         self.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
@@ -135,6 +136,31 @@ class PeakMeterWidget(QtWidgets.QWidget):
 
     def set_strip_height(self, strip_height: int) -> None:
         self.setFixedHeight(max(80, int(strip_height)))
+
+    def set_gradient_mode(self, enabled: bool) -> None:
+        """Paint the bar as a fixed green -> yellow -> red scale instead of one color."""
+        self._gradient = bool(enabled)
+        self.update()
+
+    # (dB, color): green while quiet, yellow approaching loud, red near 0 dBFS.
+    _GRADIENT_STOPS = (
+        (-60.0, "#2e7d32"),
+        (-18.0, "#66bb6a"),
+        (-9.0, "#d4e157"),
+        (-6.0, "#ffd54f"),
+        (-3.0, "#ff9800"),
+        (0.0, "#ef5350"),
+    )
+
+    def _gradient_brush(self, height: int) -> QtGui.QBrush:
+        top = self._y_for_db(0.0, height)
+        bottom = self._y_for_db(_METER_DB_FLOOR, height)
+        span = max(1, bottom - top)
+        gradient = QtGui.QLinearGradient(0, top, 0, bottom)
+        for db, color in self._GRADIENT_STOPS:
+            t = (self._y_for_db(db, height) - top) / span
+            gradient.setColorAt(max(0.0, min(1.0, t)), QtGui.QColor(color))
+        return QtGui.QBrush(gradient)
 
     def set_bar_color(self, color: str) -> None:
         self._bar_color = QtGui.QColor(color)
@@ -192,7 +218,10 @@ class PeakMeterWidget(QtWidgets.QWidget):
         level_h = max(0, bottom_y - level_y + 1)
         if level_h > 0:
             bar_rect = QtCore.QRect(1, level_y, max(1, w - 2), level_h)
-            painter.fillRect(bar_rect, self._bar_color)
+            if self._gradient:
+                painter.fillRect(bar_rect, self._gradient_brush(h))
+            else:
+                painter.fillRect(bar_rect, self._bar_color)
 
         hold_db = self._db_from_level(self._peak_hold)
         hold_y = self._y_for_db(hold_db, h)

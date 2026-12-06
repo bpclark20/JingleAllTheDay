@@ -53,6 +53,24 @@ class CacheIdentityTests(unittest.TestCase):
         self.assertEqual(total, 1)
         self.assertEqual(filtered, [items[1]])
 
+    def test_offline_search_ignores_case_and_punctuation(self) -> None:
+        items = [
+            {"name": "Can't Stop", "path": r"C:\Jingles\Can't Stop.wav", "categories": ["Drop-In"]},
+            {"name": "Didnt Know", "path": r"C:\Jingles\Didnt Know.wav", "categories": []},
+            {"name": "Hello!", "path": r"C:\Jingles\Hello.wav", "categories": []},
+        ]
+
+        def names(query: str, scope: str = "all") -> list[str]:
+            filtered, _ = web._offline_library_items(items, query, scope, "", "any", 0, 0)
+            return [item["name"] for item in filtered]
+
+        self.assertEqual(names("cant"), ["Can't Stop"])
+        self.assertEqual(names("CAN'T"), ["Can't Stop"])
+        self.assertEqual(names("can\u2019t stop", "name"), ["Can't Stop"])
+        self.assertEqual(names("didn't"), ["Didnt Know"])
+        self.assertEqual(names("dropin", "tag"), ["Can't Stop"])
+        self.assertEqual(names("!"), ["Hello!"])
+
 
 if __name__ == "__main__":
     unittest.main()

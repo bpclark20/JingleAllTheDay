@@ -27,6 +27,7 @@ from theme_colors import (
     MODE_DARK,
     MODE_LIGHT,
     WINDOW_COLOR_KEYS,
+    THEME_TEMPLATES,
     ThemeSettings,
     contrast_text,
     windows_accent_color,
@@ -62,6 +63,30 @@ class AppearanceOptionsDialog(QDialog):
         self._button_previews: dict[str, QPushButton] = {}
 
         root = QVBoxLayout(self)
+
+        template_row = QHBoxLayout()
+        template_row.addWidget(QLabel("Template:"))
+        self._template_combo = QComboBox()
+        for template in THEME_TEMPLATES:
+            self._template_combo.addItem(template.name, template.name)
+            self._template_combo.setItemData(
+                self._template_combo.count() - 1, template.description, Qt.ItemDataRole.ToolTipRole
+            )
+        self._template_combo.currentIndexChanged.connect(self._on_template_selected)
+        template_row.addWidget(self._template_combo, 1)
+        load_template_btn = QPushButton("Load Template")
+        load_template_btn.setToolTip(
+            "Replace all window and button colors (Light and Dark) with the selected template"
+        )
+        load_template_btn.clicked.connect(self._on_load_template)
+        template_row.addWidget(load_template_btn)
+        root.addLayout(template_row)
+        self._template_desc = QLabel()
+        self._template_desc.setStyleSheet("color: gray;")
+        self._template_desc.setWordWrap(True)
+        root.addWidget(self._template_desc)
+        self._on_template_selected()
+
         tabs = QTabWidget()
         tabs.addTab(self._build_window_tab(current_mode), "Window")
         tabs.addTab(self._build_buttons_tab(), "Buttons")
@@ -242,6 +267,17 @@ class AppearanceOptionsDialog(QDialog):
     def _refresh_all(self) -> None:
         self._refresh_window_rows()
         self._refresh_button_rows()
+
+    def _on_template_selected(self) -> None:
+        template = THEME_TEMPLATES[max(0, self._template_combo.currentIndex())]
+        self._template_desc.setText(
+            f"{template.description} Text colors are checked for readability automatically."
+        )
+
+    def _on_load_template(self) -> None:
+        template = THEME_TEMPLATES[max(0, self._template_combo.currentIndex())]
+        self._theme.apply_template(template)
+        self._refresh_all()
 
     def _on_reset_all(self) -> None:
         follow = self._follow_accent_check.isChecked()

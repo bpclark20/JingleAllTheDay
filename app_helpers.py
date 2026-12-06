@@ -348,6 +348,21 @@ def tags_to_text(tags: list[str]) -> str:
     return ", ".join(tags)
 
 
+def normalize_search_text(text: str) -> str:
+    """Casefold and keep only letters/digits, so "Can't" and "cant" compare equal."""
+    return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+
+def search_matches(query: str, fields: list[str]) -> bool:
+    """True if the query matches any field, ignoring case and punctuation/spacing."""
+    normalized_query = normalize_search_text(query)
+    if not normalized_query:
+        # Query was only punctuation/whitespace: fall back to a plain case-insensitive match.
+        plain_query = query.strip().casefold()
+        return any(plain_query in field.casefold() for field in fields)
+    return any(normalized_query in normalize_search_text(field) for field in fields)
+
+
 def merge_tags(existing: list[str], incoming: list[str]) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
