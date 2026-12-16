@@ -118,6 +118,8 @@ _LOW_LATENCY_BLOCKSIZE = 128
 _FALLBACK_BLOCKSIZE = 256
 _MIX_HEADROOM = 0.92
 _STREAMING_MIN_SECONDS = 120.0
+# Shortest remainder an ffmpeg-streamed clip is started with when seeking.
+_MIN_SEEK_TAIL_SECONDS = 0.05
 # Most microphone audio kept queued for the output callback. The mic and the
 # output device (e.g. a VB-CABLE virtual device on Windows) run on independent
 # clocks, so without a cap the queue slowly grows and the mic falls behind the
@@ -1376,14 +1378,13 @@ class SamplePadAudioEngine:
         clip_stop = clip_start + clip_duration
 
         # Loop restarts always replay the full [clip_start, clip_stop) window;
-        # only the initial fetch is trimmed to start at the seek position.
-        start_position = clip_start if start_position_seconds is None else max(
-            clip_start, min(float(start_position_seconds), clip_stop)
-        )
-        start_duration = max(0.0, clip_stop - start_position)
-        if start_duration <= 0.0:
-            start_position = clip_start
-            start_duration = clip_duration
+        # only the initial fetch is trimmed to start at the seek position. A seek
+        # to the very end keeps a short tail so ffmpeg always has audio to decode.
+        start_position = clip_start
+        if start_position_seconds is not None:
+            latest_start = clip_stop - _MIN_SEEK_TAIL_SECONDS
+            start_position = max(clip_start, min(float(start_position_seconds), latest_start))
+        start_duration = clip_stop - start_position
 
         def _build_ffmpeg_args(ss: float, duration: float) -> list[str]:
             return [
@@ -1433,6 +1434,9 @@ class SamplePadAudioEngine:
             loop=loop,
             volume=volume,
         )
+        # Frames are clip-relative here (clip_start=0), so the playhead is the
+        # seek target's offset into the clip.
+        voice.pos = min(clip_frames, int(round((start_position - clip_start) * stream_sr)))
         voice.ffmpeg_process = proc
         voice.ffmpeg_args = loop_restart_args
         voice.max_buffer_frames = max(16384, int(stream_sr * 6.0))

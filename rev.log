@@ -1,3 +1,8 @@
+## 2.1.5.121526
+- Fixed the playback position jumping back to 0:00 after clicking or dragging the progress bar on some long jingles (2 minutes or more by default, typically 48 kHz or M4A files). The audio did move to the chosen spot, but the progress bar and time restarted from the beginning.
+- Fixed Pause/Resume on those jingles: the position no longer resets on Resume, and pausing after a seek no longer resumes from the wrong place.
+- With Loop On, the progress bar on those jingles now returns to the start when the audio actually loops, even after a seek.
+- Fixed clicking the very end of the progress bar on those jingles restarting them from the beginning with Loop Off. They now finish normally.
 ## 2.1.4.120626
 - Remote control: when a jingle's audio is edited, the web app now plays the new version. Previously the server could keep playing its old saved copy indefinitely, even with the jingle machine online.
 - Offline Cache Backup now re-uploads jingles whose audio changed even if the file size stayed the same. Existing cached files are kept as-is, so upgrading doesn't trigger a full re-upload.
