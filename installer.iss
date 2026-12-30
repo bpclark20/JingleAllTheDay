@@ -1,7 +1,7 @@
 #define MyAppId "{{CB8F471A-B9B6-49D6-A975-FC0F9FF7C67F}}"
 #define MyAppName "JingleAllTheDay"
 #ifndef MyAppVersion
-  #define MyAppVersion "2.1.5.121526"
+  #define MyAppVersion "2.1.6.123026"
 #endif
 #define MyAppPublisher "Brian Clark"
 #define MyAppExeName "JingleAllTheDay.exe"

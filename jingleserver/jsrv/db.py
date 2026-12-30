@@ -1,4 +1,4 @@
-"""SQLite persistence for jingleserver: users, sessions, and agent devices.
+"""SQLite persistence for jingleserver: users (signed in with Discord), sessions, and agent devices.
 
 Uses stdlib sqlite3 directly (no ORM) since the schema is small and both the
 FastAPI app and the CLI need to open the same file independently, including
@@ -18,10 +18,13 @@ from . import config
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    username TEXT UNIQUE NOT NULL,
-    password_hash TEXT NOT NULL,
-    role TEXT NOT NULL CHECK(role IN ('admin', 'user')),
-    created_at INTEGER NOT NULL
+    discord_id TEXT UNIQUE NOT NULL,
+    username TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    avatar TEXT,
+    role TEXT NOT NULL CHECK(role IN ('admin', 'poet', 'viewer')),
+    created_at INTEGER NOT NULL,
+    last_login_at INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -44,7 +47,17 @@ CREATE TABLE IF NOT EXISTS devices (
 def init_db(db_path: Path | None = None) -> None:
     config.ensure_dirs()
     with _connect(db_path) as conn:
+        _drop_password_users(conn)
         conn.executescript(_SCHEMA)
+
+
+def _drop_password_users(conn: sqlite3.Connection) -> None:
+    """Accounts from before Discord sign-in (username + password) can't sign in any more, so
+    the old users table is dropped (signing them out) and recreated in the new shape."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
+    if "password_hash" in columns:
+        conn.execute("DELETE FROM sessions")
+        conn.execute("DROP TABLE users")
 
 
 @contextmanager
@@ -61,17 +74,31 @@ def _connect(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
 
 # --- users -----------------------------------------------------------------
 
-def create_user(username: str, password_hash: str, role: str) -> None:
+def upsert_discord_user(
+    discord_id: str, username: str, display_name: str, avatar: str | None, role: str
+) -> sqlite3.Row:
+    """Create the user on first sign-in; afterwards refresh their name, avatar, and role from Discord."""
+    now = int(time.time())
     with _connect() as conn:
         conn.execute(
-            "INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)",
-            (username, password_hash, role, int(time.time())),
+            "INSERT INTO users (discord_id, username, display_name, avatar, role, created_at, last_login_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(discord_id) DO UPDATE SET username = excluded.username, "
+            "display_name = excluded.display_name, avatar = excluded.avatar, role = excluded.role, "
+            "last_login_at = excluded.last_login_at",
+            (discord_id, username, display_name, avatar, role, now, now),
         )
+        return conn.execute("SELECT * FROM users WHERE discord_id = ?", (discord_id,)).fetchone()
 
 
-def get_user_by_username(username: str) -> sqlite3.Row | None:
+def demote_other_admins(admin_discord_id: str) -> int:
+    """Keep to a single admin: anyone stored as admin who isn't the configured account (e.g.
+    after the setting changed) becomes a viewer, including in sessions that are still open."""
     with _connect() as conn:
-        return conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+        cur = conn.execute(
+            "UPDATE users SET role = 'viewer' WHERE role = 'admin' AND discord_id != ?", (admin_discord_id,)
+        )
+        return cur.rowcount
 
 
 def get_user_by_id(user_id: int) -> sqlite3.Row | None:
@@ -84,22 +111,11 @@ def list_users() -> list[sqlite3.Row]:
         return conn.execute("SELECT * FROM users ORDER BY username").fetchall()
 
 
-def delete_user(username: str) -> bool:
-    with _connect() as conn:
-        cur = conn.execute("DELETE FROM users WHERE username = ?", (username,))
-        return cur.rowcount > 0
-
-
-def set_role(username: str, role: str) -> bool:
-    with _connect() as conn:
-        cur = conn.execute("UPDATE users SET role = ? WHERE username = ?", (role, username))
-        return cur.rowcount > 0
-
-
-def set_password(username: str, password_hash: str) -> bool:
+def delete_user(name_or_discord_id: str) -> bool:
+    """By Discord username or Discord ID. Their sessions go with them (ON DELETE CASCADE)."""
     with _connect() as conn:
         cur = conn.execute(
-            "UPDATE users SET password_hash = ? WHERE username = ?", (password_hash, username)
+            "DELETE FROM users WHERE username = ? OR discord_id = ?", (name_or_discord_id, name_or_discord_id)
         )
         return cur.rowcount > 0
 

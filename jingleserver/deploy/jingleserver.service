@@ -11,6 +11,11 @@ Environment=JINGLESERVER_DATA_DIR=/var/lib/jingleserver
 Environment=JINGLESERVER_HOST=127.0.0.1
 Environment=JINGLESERVER_PORT=47030
 Environment=JINGLESERVER_WEBCLIENT_DIR=/opt/jingleserver/webclient
+# Sign in with Discord. JINGLESERVER_DISCORD_CLIENT_ID, _CLIENT_SECRET, _GUILD_ID,
+# _ADMIN_USER_ID, and _POET_ROLE_ID live in this root-only file (see README, "Sign in with
+# Discord"); the leading "-" lets the service start without it (nobody can sign in then).
+Environment=JINGLESERVER_DISCORD_REDIRECT_URI=https://jingles.brianpclark.com/auth/discord/callback
+EnvironmentFile=-/etc/jingleserver/discord.env
 ExecStart=/opt/jingleserver/.venv/bin/uvicorn jsrv.web:app --host ${JINGLESERVER_HOST} --port ${JINGLESERVER_PORT}
 Restart=on-failure
 RestartSec=3

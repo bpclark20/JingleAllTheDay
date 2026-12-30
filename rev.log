@@ -1,3 +1,10 @@
+## 2.1.6.123026
+- Web app: sign in with Discord instead of a username and password. Only members of the Discord server can sign in.
+- Web app: three permission levels. Admin (one Discord account) controls everything; Poet Laureate (a Discord server role) can go Live only while the jingle machine is Live; everyone else is read-only and can browse, search and preview jingles in their browser.
+- Web app: the admin can now choose between Live, Preview and the new "Preview - Browser", which plays jingles in the browser without touching the jingle machine.
+- Web app: in browser preview, Play Selected and Stop no longer control the jingle machine when nothing is playing in the browser.
+- Web app: your Discord name and picture are shown at the top, and you stay signed in for a week.
+- Remote server: the old accounts are removed on first start. Requires redeploying jingleserver and the webclient, plus one-time Discord setup (jingleserver/README.md). The desktop app doesn't need to be updated for this.
 ## 2.1.5.121526
 - Fixed the playback position jumping back to 0:00 after clicking or dragging the progress bar on some long jingles (2 minutes or more by default, typically 48 kHz or M4A files). The audio did move to the chosen spot, but the progress bar and time restarted from the beginning.
 - Fixed Pause/Resume on those jingles: the position no longer resets on Resume, and pausing after a seek no longer resumes from the wrong place.

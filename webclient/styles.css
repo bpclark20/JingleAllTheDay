@@ -43,18 +43,43 @@ body {
   margin: 0;
 }
 
-.role-badge {
+.account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-left: auto;
   margin-right: 12px;
+  min-width: 0;
+}
+
+.account-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.account-name {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.role-badge {
   font-size: 12px;
   padding: 3px 8px;
   border-radius: 10px;
   background: var(--accent, #444);
   color: var(--text);
+  white-space: nowrap;
 }
 
-.role-badge.hidden {
-  display: none;
+/* Phones: the avatar and role badge are enough. */
+@media (max-width: 520px) {
+  .account-name {
+    display: none;
+  }
 }
 
 .icon-btn {
@@ -276,6 +301,44 @@ body {
 
 .toggle-btn[data-live="false"] {
   background: var(--accent-preview);
+}
+
+.admin-mode {
+  display: flex;
+  margin-top: 10px;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.admin-mode-btn {
+  flex: 1;
+  padding: 10px 6px;
+  font-size: 14px;
+  font-weight: 600;
+  border: none;
+  background: var(--panel-2);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.admin-mode-btn.active {
+  background: var(--accent-preview);
+  color: white;
+}
+
+.admin-mode-btn.active[data-mode="live"] {
+  background: var(--accent-live);
+}
+
+.admin-mode-btn.active[data-mode="browser"] {
+  background: #2e7d32;
+}
+
+.ctl-btn:disabled,
+.toggle-btn:disabled,
+.admin-mode-btn:disabled:not(.active) {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .status-line {
@@ -572,37 +635,22 @@ body {
   font-size: 16px;
 }
 
-.modal-card input {
-  width: 100%;
-  padding: 10px;
-  font-size: 16px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--panel-2);
-  color: var(--text);
-  margin: 10px 0;
-}
-
 .modal-actions {
   display: flex;
   gap: 10px;
 }
 
-.modal-actions button {
+.discord-btn {
   flex: 1;
-  padding: 10px;
-  border: none;
+  padding: 12px;
   border-radius: 8px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-#pin-save {
-  background: var(--accent);
+  background: #5865f2;
   color: white;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
 }
 
-#pin-cancel {
-  background: var(--panel-2);
-  color: var(--text);
+.discord-btn:hover {
+  filter: brightness(1.1);
 }

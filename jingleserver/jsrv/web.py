@@ -1,24 +1,26 @@
-"""FastAPI app: browser-facing web/API routes, the agent WebSocket endpoint,
-and static webclient hosting. Bind this to 127.0.0.1 only; Caddy terminates
+"""FastAPI app: sign-in with Discord, browser-facing web/API routes, the agent
+WebSocket endpoint, and static webclient hosting. Bind this to 127.0.0.1 only; Caddy terminates
 TLS and reverse-proxies the public domain to this port.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
 import re
 import subprocess
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import cache, config, db, security
+from . import cache, config, db, discord_auth, security
 from .agent_manager import AgentAudioError, AgentCommandTimeout, AgentManager, AgentNotConnected
 
 app = FastAPI(title="jingleserver")
@@ -225,13 +227,37 @@ async def _guest_preview_file(cache_id: str, source: Path) -> Path:
 @app.on_event("startup")
 def _on_startup() -> None:
     db.init_db()
+    if not config.discord_configured():
+        logger.warning("Discord sign-in isn't fully configured, so nobody can sign in to the webapp.")
+    if not config.DISCORD_ADMIN_USER_ID:
+        logger.warning("JINGLESERVER_DISCORD_ADMIN_USER_ID isn't set, so the webapp has no admin.")
+    if not config.DISCORD_POET_ROLE_ID:
+        logger.warning("JINGLESERVER_DISCORD_POET_ROLE_ID isn't set, so nobody can be a Poet Laureate.")
+    demoted = db.demote_other_admins(config.DISCORD_ADMIN_USER_ID)
+    if demoted:
+        logger.warning("Demoted %d user(s) who are no longer the configured admin.", demoted)
 
 
 # --- auth --------------------------------------------------------------------
+# /auth/discord/login sends the browser to Discord; Discord sends it back to the callback,
+# which checks the state, looks the user up, and starts a session. Failures come back to
+# the sign-in screen as /?login=<reason> so it can say what happened.
+#
+# Roles (see discord_auth.role_for): "admin" controls everything; "poet" (Poet Laureate) can
+# drive the jingle machine only while it is in Live mode; "viewer" is read-only.
 
-class LoginBody(BaseModel):
-    username: str
-    password: str
+_STATE_COOKIE = "jsstate"
+_STATE_PATH = "/auth/discord"
+_STATE_TTL = 600  # Seconds the browser has to finish on Discord's side.
+
+
+class PlaybackRefused(Exception):
+    """The signed-in user's role doesn't allow this playback request."""
+
+
+@app.exception_handler(PlaybackRefused)
+async def _playback_refused(_: Request, refusal: PlaybackRefused) -> JSONResponse:
+    return JSONResponse(status_code=403, content={"ok": False, "error": str(refusal)})
 
 
 def get_current_user(jsid: str | None = Cookie(default=None)):
@@ -243,28 +269,83 @@ def get_current_user(jsid: str | None = Cookie(default=None)):
     return user
 
 
-def require_admin(user=Depends(get_current_user)):
-    if user["role"] != "admin":
-        raise HTTPException(status_code=403, detail="admin_required")
+def require_player(user=Depends(get_current_user)):
+    """Admin or Poet Laureate: anyone who may affect the jingle machine at all."""
+    if user["role"] not in ("admin", "poet"):
+        raise PlaybackRefused("Your account is read-only, so it can't control the jingle machine.")
     return user
 
 
-@app.post("/api/login")
-def login(body: LoginBody, response: Response) -> dict[str, Any]:
-    user = db.get_user_by_username(body.username)
-    if user is None or not security.verify_password(body.password, user["password_hash"]):
-        raise HTTPException(status_code=401, detail="invalid_credentials")
+def _machine_is_live() -> bool:
+    """Whether the connected jingle machine has reported that it's in Live mode."""
+    status = agent_manager.last_status()
+    return bool(status) and bool(status.get("is_live_mode", True))
+
+
+def require_live_player(user=Depends(require_player)):
+    """Admin any time; a Poet Laureate only while the jingle machine is in Live mode."""
+    # With no machine connected, the route itself reports that (409).
+    if user["role"] != "admin" and agent_manager.is_connected() and not _machine_is_live():
+        raise PlaybackRefused("The jingle machine isn't in Live mode, so you can't control it right now.")
+    return user
+
+
+def _back_to_app(reason: str | None = None) -> RedirectResponse:
+    target = "/" if reason is None else "/?" + urlencode({"login": reason})
+    response = RedirectResponse(target, status_code=303)
+    response.delete_cookie(_STATE_COOKIE, path=_STATE_PATH)
+    return response
+
+
+@app.get("/auth/discord/login")
+def discord_login() -> RedirectResponse:
+    if not config.discord_configured():
+        return _back_to_app("unavailable")
+    state = security.generate_token()
+    response = RedirectResponse(discord_auth.authorize_url(state), status_code=303)
+    # Ties the callback to this browser, so someone else's callback link can't sign it in.
+    response.set_cookie(
+        _STATE_COOKIE, state, httponly=True, secure=config.SECURE_COOKIES, samesite="lax",
+        max_age=_STATE_TTL, path=_STATE_PATH,
+    )
+    return response
+
+
+@app.get("/auth/discord/callback")
+def discord_callback(
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    jsstate: str | None = Cookie(default=None),
+) -> RedirectResponse:
+    if error:  # Usually access_denied: they pressed Cancel on Discord.
+        return _back_to_app("denied")
+    # A missing cookie usually means the sign-in started in another browser (e.g. Discord's
+    # in-app browser handed off to Safari), or took longer than _STATE_TTL.
+    if not (code and state and jsstate and hmac.compare_digest(state.encode(), jsstate.encode())):
+        return _back_to_app("retry")
+    if not config.discord_configured():
+        return _back_to_app("unavailable")
+    try:
+        found = discord_auth.fetch_user(code)
+    except discord_auth.NotAMember:
+        return _back_to_app("not_member")
+    except discord_auth.DiscordError as failure:
+        logger.warning("Discord sign-in failed: %s", failure)
+        return _back_to_app("failed")
+    user = db.upsert_discord_user(found.discord_id, found.username, found.display_name, found.avatar, found.role)
     session_id = security.generate_token()
     db.create_session(session_id, user["id"], config.SESSION_TTL_HOURS)
+    response = _back_to_app()
     response.set_cookie(
         config.SESSION_COOKIE_NAME,
         session_id,
         httponly=True,
-        secure=True,
+        secure=config.SECURE_COOKIES,
         samesite="lax",
         max_age=config.SESSION_TTL_HOURS * 3600,
     )
-    return {"ok": True, "username": user["username"], "role": user["role"]}
+    return response
 
 
 @app.post("/api/logout")
@@ -280,7 +361,7 @@ def session_info(jsid: str | None = Cookie(default=None)) -> dict[str, Any]:
     user = db.get_session_user(jsid) if jsid else None
     if user is None:
         return {"authenticated": False}
-    return {"authenticated": True, "username": user["username"], "role": user["role"]}
+    return {"authenticated": True, **discord_auth.public_profile(user)}
 
 
 # --- status / library (browser-facing) ---------------------------------------
@@ -353,7 +434,7 @@ async def get_audio(cache_id: str, user=Depends(get_current_user)):
     already_cached = await _fresh_cached_audio(path)
     if already_cached is not None:
         served_file = already_cached
-        if user["role"] == "user":
+        if user["role"] != "admin":
             served_file = await _guest_preview_file(cache_id, already_cached)
         media_type = mimetypes.guess_type(str(served_file))[0] or "application/octet-stream"
         return FileResponse(
@@ -466,7 +547,7 @@ def _agent_error_response(exc: Exception) -> JSONResponse:
 
 
 @app.post("/api/playback/play")
-async def playback_play(body: PlayBody, user=Depends(get_current_user)):
+async def playback_play(body: PlayBody, user=Depends(require_live_player)):
     kwargs = body.model_dump()
     kwargs["path"] = _manifest_path_for_cache_id(body.cache_id)
     del kwargs["cache_id"]
@@ -485,10 +566,9 @@ async def playback_play(body: PlayBody, user=Depends(get_current_user)):
         kwargs["queue"] = None
     kwargs["library_filter"] = body.library_filter.model_dump() if body.library_filter is not None else None
     if user["role"] != "admin":
-        # Guests can never force the host's real Live/Preview routing - always defer
-        # to whatever the host is actually doing right now (mirrors legacy PIN-based behavior).
-        last_status = agent_manager.last_status() or {}
-        kwargs["live"] = bool(last_status.get("is_live_mode", True))
+        # Only the admin can change the host's real Live/Preview routing - always defer to
+        # whatever the host is actually doing right now.
+        kwargs["live"] = _machine_is_live()
     kwargs["owner_label"] = user["username"]
     try:
         return await agent_manager.send_command("play", kwargs)
@@ -497,7 +577,7 @@ async def playback_play(body: PlayBody, user=Depends(get_current_user)):
 
 
 @app.post("/api/playback/cancel_queued")
-async def playback_cancel_queued(body: CancelQueuedBody, user=Depends(get_current_user)):
+async def playback_cancel_queued(body: CancelQueuedBody, user=Depends(require_player)):
     try:
         return await agent_manager.send_command(
             "cancel_queued",
@@ -508,7 +588,7 @@ async def playback_cancel_queued(body: CancelQueuedBody, user=Depends(get_curren
 
 
 @app.post("/api/playback/clear_live_queue")
-async def playback_clear_live_queue(user=Depends(get_current_user)):
+async def playback_clear_live_queue(user=Depends(require_player)):
     # Only the user who started the live queue, or an admin, may abandon it;
     # the jingle machine enforces this against the queue's recorded owner.
     try:
@@ -527,7 +607,7 @@ async def playback_clear_live_queue(user=Depends(get_current_user)):
 
 
 @app.post("/api/playback/resume_queue")
-async def playback_resume_queue(user=Depends(get_current_user)):
+async def playback_resume_queue(user=Depends(require_live_player)):
     try:
         return await agent_manager.send_command("resume_queue", {"owner_label": user["username"]})
     except (AgentNotConnected, AgentCommandTimeout) as exc:
@@ -535,7 +615,7 @@ async def playback_resume_queue(user=Depends(get_current_user)):
 
 
 @app.post("/api/playback/pause")
-async def playback_pause(user=Depends(get_current_user)):
+async def playback_pause(user=Depends(require_live_player)):
     try:
         return await agent_manager.send_command("toggle_pause", {})
     except (AgentNotConnected, AgentCommandTimeout) as exc:
@@ -543,7 +623,7 @@ async def playback_pause(user=Depends(get_current_user)):
 
 
 @app.post("/api/playback/stop")
-async def playback_stop(user=Depends(get_current_user)):
+async def playback_stop(user=Depends(require_live_player)):
     try:
         return await agent_manager.send_command("stop", {})
     except (AgentNotConnected, AgentCommandTimeout) as exc:
@@ -551,13 +631,7 @@ async def playback_stop(user=Depends(get_current_user)):
 
 
 @app.post("/api/playback/mode")
-async def playback_mode(body: ModeBody, user=Depends(get_current_user)):
-    if user["role"] != "admin" and not bool((agent_manager.last_status() or {}).get("is_live_mode", True)):
-        # Guests only mirror the host's loop mode while actually riding the host's Live playback.
-        return JSONResponse(
-            status_code=403,
-            content={"ok": False, "error": "Cannot change the Host's playback mode while the Host is in Preview."},
-        )
+async def playback_mode(body: ModeBody, user=Depends(require_live_player)):
     try:
         return await agent_manager.send_command("set_loop_mode", {"loop_mode": body.loop_mode})
     except (AgentNotConnected, AgentCommandTimeout) as exc:
@@ -565,12 +639,14 @@ async def playback_mode(body: ModeBody, user=Depends(get_current_user)):
 
 
 @app.post("/api/playback/output")
-async def playback_output(body: OutputBody, user=Depends(get_current_user)):
+async def playback_output(body: OutputBody, user=Depends(require_player)):
     if user["role"] != "admin":
-        # Guests never touch the host's real device routing - only gate their own local toggle.
-        snapshot = agent_manager.last_status() or {}
-        host_is_live = bool(snapshot.get("is_live_mode", True))
-        if body.live and not host_is_live:
+        # A Poet Laureate never touches the host's real device routing - this only gates
+        # their own browser's toggle.
+        if not agent_manager.is_connected():
+            return _agent_error_response(AgentNotConnected())
+        snapshot = _public_status(agent_manager.last_status() or {})
+        if body.live and not _machine_is_live():
             return JSONResponse(
                 status_code=403,
                 content={"ok": False, "error": "Cannot switch to Live - the Host hasn't engaged Live mode yet.", **snapshot},

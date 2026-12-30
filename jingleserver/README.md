@@ -8,7 +8,7 @@ desktop app is never contacted directly.
 ## Ubuntu 24.04.4 dependency checklist
 
 - `python3` (3.12, ships with 24.04) and `python3-venv`, `python3-pip`
-- `ffmpeg` for user-account lossless-preview conversion (WAV/FLAC/AIFF to AAC/M4A)
+- `ffmpeg` for lossless-preview conversion for everyone but the admin (WAV/FLAC/AIFF to AAC/M4A)
 - Caddy (already installed/managed by you) for TLS + reverse proxy
 - systemd (built in) for the `jingleserver.service` unit
 - Python packages from `requirements.txt` (installed into a venv, not system-wide):
@@ -43,6 +43,88 @@ sudo systemctl enable --now jingleserver
 
 # Add deploy/Caddyfile.snippet's block to your Caddyfile, then:
 sudo systemctl reload caddy
+```
+
+Nobody can sign in until [Sign in with Discord](#sign-in-with-discord) is set up.
+
+## Sign in with Discord
+
+There are no passwords: members of one Discord server sign in with their Discord account,
+and their account here is created the first time they do. Their role is decided at each
+sign-in, in this order:
+
+| Role | Who | Can do |
+|---|---|---|
+| Admin | The one account in `JINGLESERVER_DISCORD_ADMIN_USER_ID` | Everything. Modes: **Live** and **Preview** switch the jingle machine; **Preview - Browser** plays in the browser and leaves the jingle machine alone |
+| Poet Laureate | Members with the server role in `JINGLESERVER_DISCORD_POET_ROLE_ID` | Previews in the browser; can switch to Live and control the jingle machine only while it is in Live mode |
+| Read Only | Every other member of the server | Browse, search and preview in the browser. Never affects the jingle machine |
+
+Each setting takes exactly one numeric ID (anything else is ignored, with an error in the
+log). No Discord role can grant admin.
+
+**Discord Developer Portal** (<https://discord.com/developers/applications>), once:
+
+1. **New Application**, named e.g. `JingleAllTheDay Remote`. The name and icon are what people
+   see on Discord's "Authorize" screen.
+2. **OAuth2** page:
+   - Copy the **Client ID**. Press **Reset Secret** and copy the **Client Secret** (shown once).
+   - Under **Redirects**, add `https://jingles.brianpclark.com/auth/discord/callback` and, for
+     local testing, `http://127.0.0.1:47030/auth/discord/callback`, then save. They must
+     match exactly.
+   - Leave **Public Client** off. No bot, intents, or OAuth2 URL Generator are needed; the app
+     asks for the `identify` and `guilds.members.read` scopes itself.
+3. **Installation** page (optional): set **Install Link** to **None**.
+
+**IDs from Discord** (in the Discord app: User Settings, Advanced, turn on **Developer Mode**):
+
+- Right-click the server, **Copy Server ID**.
+- Right-click the admin's name, **Copy User ID**.
+- Server Settings, Roles: right-click the Poet Laureate role, **Copy Role ID**.
+
+**On the server**, put them in a root-only file the service reads at start:
+
+```bash
+sudo mkdir -p /etc/jingleserver
+sudo install -m 600 -o root -g root /dev/null /etc/jingleserver/discord.env
+sudo nano /etc/jingleserver/discord.env
+```
+
+```ini
+JINGLESERVER_DISCORD_CLIENT_ID=123456789012345678
+JINGLESERVER_DISCORD_CLIENT_SECRET=the-client-secret
+JINGLESERVER_DISCORD_GUILD_ID=123456789012345678
+JINGLESERVER_DISCORD_ADMIN_USER_ID=123456789012345678
+JINGLESERVER_DISCORD_POET_ROLE_ID=123456789012345678
+```
+
+The redirect URI is set in the systemd unit. Then `sudo systemctl restart jingleserver`.
+
+**Changing someone's role:** give or remove the Poet Laureate role in Discord. It applies at
+their next sign-in (sessions last a week); `sudo ./jingleserver deluser <name>` signs them out
+right away so it applies sooner. To lock someone out, remove them from the Discord server,
+then run `deluser`. Changing the admin ID takes a service restart, which also demotes the
+previous admin.
+
+### Upgrading from username/password accounts
+
+The first start of the new version **deletes the old accounts** and signs everyone out. Device
+tokens are kept, so the desktop app reconnects by itself. Before the first deploy, create
+`discord.env` as above. Then, during the deploy below, while the service is stopped:
+
+```bash
+# Needed if you ever roll back: the old version can't read the new accounts table.
+sudo cp -p /var/lib/jingleserver/jingleserver.db /var/lib/jingleserver/jingleserver.db.pre-discord
+
+# After the rsync steps, install the updated unit file.
+sudo cp /opt/jingleserver/deploy/jingleserver.service /etc/systemd/system/jingleserver.service
+sudo systemctl daemon-reload
+```
+
+To roll back, restore the code as described in the next section and, before starting the
+service, the database too:
+
+```bash
+sudo cp -p /var/lib/jingleserver/jingleserver.db.pre-discord /var/lib/jingleserver/jingleserver.db
 ```
 
 ## Ongoing Deploys From Windows via Samba
@@ -92,8 +174,8 @@ sudo journalctl -u jingleserver -n 100 --no-pager
 curl --fail --silent --show-error --output /dev/null https://jingles.brianpclark.com/api/session
 ```
 
-User accounts receive a cached 96 kbps AAC/M4A version of lossless cached
-jingles for faster mobile preview. Admin accounts always receive the original
+Everyone but the admin receives a cached 96 kbps AAC/M4A version of lossless
+cached jingles for faster mobile preview. The admin always receives the original
 file. Confirm the server can create those previews after deployment:
 
 ```bash
@@ -185,11 +267,8 @@ account already has sudo — no polkit/sudoers rule needed):
 
 ```bash
 sudo ./jingleserver start|stop|restart|status     # wraps systemctl
-sudo ./jingleserver adduser <name> [--role admin|user]
-sudo ./jingleserver setrole <name> <admin|user>
-sudo ./jingleserver passwd <name>
-sudo ./jingleserver deluser <name>
-sudo ./jingleserver listusers
+sudo ./jingleserver listusers                     # who has signed in with Discord, their ID and role
+sudo ./jingleserver deluser <name|discord-id>     # sign them out (they can sign in again while in the server)
 sudo ./jingleserver adddevice "<label>"           # prints a device token once — paste into
                                                    # the desktop app's Options > Device Token field
 sudo ./jingleserver listdevices
@@ -198,8 +277,7 @@ sudo ./jingleserver deldevice "<label>"
 
 `start`/`stop`/`restart`/`status` control a system-level systemd unit, which
 always requires root — `sudo` satisfies that with no extra setup. The
-account-management subcommands (`adduser`/`deluser`/`setrole`/`passwd`/
-`adddevice`/`deldevice`) write directly to the SQLite DB; when run as root
+account-management subcommands (`deluser`/`adddevice`/`deldevice`) write directly to the SQLite DB; when run as root
 via `sudo`, the CLI automatically hands ownership of the data directory back
 to the unprivileged `jingleserver` service account afterward, so the running
 systemd unit (which runs as that account, not root) never loses access to
@@ -213,3 +291,23 @@ user with read access to the DB file.
 - `JINGLESERVER_WEBCLIENT_DIR` (default `../webclient` next to this folder) — static webapp files
 - `JINGLESERVER_PORT` (default `47030`) — bind port for Caddy to reverse-proxy to
 - `JINGLESERVER_AGENT_AUDIO_TIMEOUT` (default `20.0`) — maximum seconds to wait for the desktop agent to begin or continue a live audio transfer
+- `JINGLESERVER_SESSION_TTL_HOURS` (default `168`, one week)
+- `JINGLESERVER_SECURE_COOKIES` (default `1`; set `0` only for local testing over plain http)
+- `JINGLESERVER_DISCORD_CLIENT_ID`, `_CLIENT_SECRET`, `_REDIRECT_URI`, `_GUILD_ID`, `_ADMIN_USER_ID`, `_POET_ROLE_ID` — see [Sign in with Discord](#sign-in-with-discord)
+
+## Running it locally for testing (Windows)
+
+From the repository root. Open `http://127.0.0.1:47030` exactly (not `localhost`), so the
+browser keeps its cookies through Discord and back:
+
+```powershell
+$env:JINGLESERVER_DATA_DIR = "$env:TEMP\jingleserver-test"; $env:JINGLESERVER_SECURE_COOKIES = "0"
+$env:JINGLESERVER_DISCORD_CLIENT_ID = "..."; $env:JINGLESERVER_DISCORD_CLIENT_SECRET = "..."
+$env:JINGLESERVER_DISCORD_GUILD_ID = "..."; $env:JINGLESERVER_DISCORD_ADMIN_USER_ID = "..."
+$env:JINGLESERVER_DISCORD_POET_ROLE_ID = "..."
+$env:JINGLESERVER_DISCORD_REDIRECT_URI = "http://127.0.0.1:47030/auth/discord/callback"
+cd jingleserver
+python -m uvicorn jsrv.web:app --port 47030
+```
+
+Automated tests: `python -m unittest jingleserver.test_auth jingleserver.test_cache`

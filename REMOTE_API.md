@@ -16,8 +16,8 @@ Browser  <--HTTP/WS, session cookie-->  jingleserver  <--WebSocket, device token
 - jingleserver is a standalone Python/FastAPI service you run on a server
   you control (see [jingleserver/README.md](jingleserver/README.md) for
   setup, the CLI, systemd unit, and Caddy reverse-proxy config).
-- Real user accounts (username/password, role `admin` or `user`) replace
-  the old shared PINs for the web app. A separate per-machine **device
+- People sign in to the web app with Discord, which also decides their role
+  (`admin`, `poet` or `viewer`; see [Authentication](#authentication)). A separate per-machine **device
   token** (issued via `jingleserver adddevice`) authenticates the desktop
   app's connection to jingleserver.
 
@@ -101,19 +101,31 @@ also hosts the static webclient (`webclient/`) at `/`.
 ### Authentication
 
 Session-cookie based (`jsid`, httponly + secure + `SameSite=Lax`), backed by
-a server-side `sessions` table (so `jingleserver deluser`/`setrole` can
-revoke access immediately — no stateless tokens to wait out).
+a server-side `sessions` table (so `jingleserver deluser` can revoke access
+immediately — no stateless tokens to wait out).
 
-- `POST /api/login` — body `{ "username": "...", "password": "..." }`.
-  Sets the session cookie. Response: `{ "ok": true, "username", "role" }`
-  (role is `admin` or `user`) or `401`.
+- `GET /auth/discord/login` — sends the browser to Discord to sign in. Discord
+  returns it to `GET /auth/discord/callback`, which sets the session cookie and
+  redirects to `/`, or on failure to
+  `/?login=denied|retry|not_member|failed|unavailable`.
 - `POST /api/logout` — clears the session.
-- `GET /api/session` — `{ "authenticated": true, "username", "role" }` or
+- `GET /api/session` — `{ "authenticated": true, "username", "display_name", "avatar_url", "role" }` or
   `{ "authenticated": false }`. Used by the webclient on load to decide
   whether to show the login screen or the app.
 
 All other `/api/*` endpoints below require a valid session (`401` if not
 authenticated).
+
+Roles, decided at each sign-in (setup: [jingleserver/README.md](jingleserver/README.md#sign-in-with-discord)):
+
+| Role | Who | `/api/playback/*` |
+|---|---|---|
+| `admin` | The one configured Discord user ID | Allowed |
+| `poet` (Poet Laureate) | Members with the configured Discord server role | `play`, `pause`, `stop`, `mode`, `resume_queue` only while the host is Live; `cancel_queued` and `clear_live_queue` for their own items; `output` never changes the host |
+| `viewer` (Read Only) | Every other member of the Discord server | Always refused |
+
+A request the role doesn't allow gets `403` with `{ "ok": false, "error": "<message>" }`.
+Every role can use the status, library and audio endpoints.
 
 ### `GET /api/status`
 
@@ -167,22 +179,21 @@ if the agent doesn't answer in time.
   holds the caller's visible page, while the filter lets the desktop queue every
   matching jingle across all pages in the same order. `queue` is the fallback if
   the clicked jingle doesn't match the filter.
-  For non-admin users, `live` is always overridden server-side to the host's
-  actual current `is_live_mode` (guests can never force real Live/Preview
-  routing, even via a crafted request).
+  For a `poet`, `live` is always overridden server-side to the host's actual
+  current `is_live_mode` (only the admin can change real Live/Preview routing).
 - `POST /api/playback/pause` / `POST /api/playback/stop` — no body.
 - `POST /api/playback/mode` — `{ "loop_mode": "off" | "loop" | "continuous" }`.
-  Rejected (`403`) for non-admins while the host is in Preview (guests only
-  mirror the host's loop mode while actually riding the host's Live output).
-- `POST /api/playback/output` — `{ "live": true|false }`. Admins actually
-  change the host's device routing. Non-admins never touch the real device:
+  Rejected (`403`) for a `poet` while the host is in Preview.
+- `POST /api/playback/output` — `{ "live": true|false }`. The admin actually
+  changes the host's device routing. (The webclient's "Preview - Browser" mode is
+  purely local and sends nothing.) A `poet` never touches the real device:
   requesting `live: true` while the host isn't already Live is rejected
   (`403`); anything else is acknowledged as a no-op affecting only the
   caller's own local UI state.
 - `POST /api/playback/clear_live_queue` — no body. Abandons the live remote
   queue (playing or interrupted-awaiting-resume): the jingle playing right now
   finishes normally, then playback stops. Allowed only for the user who started
-  the queue (the status object's `live_queue_owner`) or an admin; anyone else
+  the queue (the status object's `live_queue_owner`) or the admin; anyone else
   gets `403`. `{ "ok": false, "error": "no_live_queue" }` if there is nothing to clear.
 
 ### Audio streaming (guest local preview, works offline too)
@@ -230,10 +241,10 @@ actively mirroring a connected host's Live output — including with no
 agent connected at all, so cached jingles remain previewable while the
 jingle machine is offline.
 
-For `user` accounts only, cached lossless sources (WAV, FLAC, AIFF, ALAC, or
+For everyone but the admin, cached lossless sources (WAV, FLAC, AIFF, ALAC, or
 PCM) are converted once on jingleserver to a 96 kbps AAC/M4A preview and the
 converted copy is reused for later browser-local previews. This reduces LTE
-startup time and transfer size. `admin` accounts always receive the original
+startup time and transfer size. The admin always receives the original
 cached file. The Ubuntu host requires `ffmpeg`; if it is unavailable or a
 conversion fails, the server logs a warning and safely serves the original.
 
@@ -337,7 +348,7 @@ while no jingle machine is connected.
 | `active_remote_queue` | array | Upcoming items of the live remote queue, at most the next 100 (`{position, name, current}`) |
 | `active_remote_queue_total` | number | Total upcoming items in the live remote queue |
 | `has_interrupted_queue` | bool | A remote queue was interrupted and can be resumed |
-| `live_queue_owner`  | string  | Username that started the live queue, `""` if none |
+| `live_queue_owner`  | string  | Discord username that started the live queue, `""` if none |
 
 ## Scope / limitations
 
@@ -355,19 +366,18 @@ while no jingle machine is connected.
 ## Example (curl)
 
 ```bash
-# Log in (stores the session cookie in cookies.txt)
-curl -c cookies.txt -X POST "https://jingles.brianpclark.com/api/login" \
-  -H "Content-Type: application/json" \
-  -d '{"username": "brian", "password": "..."}'
+# Sign-in needs a browser (Discord). Sign in there, then copy the value of the `jsid`
+# cookie from the browser's developer tools. Treat it like a password.
+JSID="..."
 
 # Browse/search
-curl -b cookies.txt "https://jingles.brianpclark.com/api/library?search=applause&limit=10"
+curl -b "jsid=$JSID" "https://jingles.brianpclark.com/api/library?search=applause&limit=10"
 
 # Play a jingle
-curl -b cookies.txt -X POST "https://jingles.brianpclark.com/api/playback/play" \
+curl -b "jsid=$JSID" -X POST "https://jingles.brianpclark.com/api/playback/play" \
   -H "Content-Type: application/json" \
-  -d '{"path": "C:\\Users\\me\\Samples\\Applause.mp3", "loop_mode": "off", "live": true}'
+  -d '{"cache_id": "<cache_id from the library response>", "loop_mode": "off", "live": true}'
 
 # Stop
-curl -b cookies.txt -X POST "https://jingles.brianpclark.com/api/playback/stop"
+curl -b "jsid=$JSID" -X POST "https://jingles.brianpclark.com/api/playback/stop"
 ```

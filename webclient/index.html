@@ -4,18 +4,16 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>JingleAllTheDay Remote</title>
-  <link rel="stylesheet" href="styles.css?v=20261206-2" />
+  <link rel="stylesheet" href="styles.css?v=20261230-1" />
 </head>
 <body>
-  <div id="login-screen" class="modal">
+  <div id="login-screen" class="modal hidden">
     <div class="modal-card">
       <h2>JingleAllTheDay Remote</h2>
-      <p>Sign in to view and control the jingle library.</p>
-      <input id="login-username" type="text" autocomplete="username" placeholder="Username" />
-      <input id="login-password" type="password" autocomplete="current-password" placeholder="Password" />
-      <div id="login-error" class="login-error"></div>
+      <p>For members of our Discord server.</p>
+      <div id="login-error" class="login-error" role="alert"></div>
       <div class="modal-actions">
-        <button id="login-submit">Sign In</button>
+        <a id="login-link" class="discord-btn" href="/auth/discord/login">Sign in with Discord</a>
       </div>
     </div>
   </div>
@@ -23,7 +21,11 @@
   <div id="app-root" class="hidden">
     <header class="topbar">
       <h1>JingleAllTheDay Remote</h1>
-      <span id="role-badge" class="role-badge hidden"></span>
+      <div class="account">
+        <img id="account-avatar" class="account-avatar hidden" alt="" />
+        <span id="account-name" class="account-name"></span>
+        <span id="role-badge" class="role-badge hidden"></span>
+      </div>
       <button id="logout-btn" class="icon-btn" title="Sign out">&#x23FB;</button>
     </header>
 
@@ -44,7 +46,12 @@
       </div>
       <div class="np-toggles">
         <button id="btn-loop" class="toggle-btn" data-mode="off">Loop: Off</button>
-        <button id="btn-live" class="toggle-btn" data-live="true">Mode: Live</button>
+        <button id="btn-live" class="toggle-btn hidden" data-live="false">Mode: Preview</button>
+      </div>
+      <div id="admin-mode" class="admin-mode hidden" role="group" aria-label="Playback mode">
+        <button type="button" class="admin-mode-btn" data-mode="live" title="Play through the jingle machine's Live output">Live</button>
+        <button type="button" class="admin-mode-btn" data-mode="preview" title="Play through the jingle machine's Preview output">Preview</button>
+        <button type="button" class="admin-mode-btn" data-mode="browser" title="Play in this browser only; the jingle machine is left alone">Preview - Browser</button>
       </div>
       <button id="resume-queue-btn" class="pager-btn hidden">Resume Interrupted Queue</button>
       <div id="status-line" class="status-line"></div>
@@ -119,7 +126,7 @@
     </section>
   </div>
 
-  <script src="app.js?v=20261206-2"></script>
+  <script src="app.js?v=20261230-1"></script>
 </body>
 </html>
 

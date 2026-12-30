@@ -2,15 +2,16 @@
   "use strict";
 
   const PAGE_SIZE_STORAGE_KEY = "jatd-remote-page-size";
+  const BROWSER_PREVIEW_STORAGE_KEY = "jatd-remote-browser-preview";
 
   const loginScreen = document.getElementById("login-screen");
-  const loginUsername = document.getElementById("login-username");
-  const loginPassword = document.getElementById("login-password");
   const loginError = document.getElementById("login-error");
-  const loginSubmit = document.getElementById("login-submit");
+  const loginLink = document.getElementById("login-link");
   const appRoot = document.getElementById("app-root");
   const logoutBtn = document.getElementById("logout-btn");
   const roleBadge = document.getElementById("role-badge");
+  const accountAvatar = document.getElementById("account-avatar");
+  const accountName = document.getElementById("account-name");
 
   const offlineBanner = document.getElementById("offline-banner");
   const offlineMessage = document.getElementById("offline-message");
@@ -24,6 +25,7 @@
   const btnStop = document.getElementById("btn-stop");
   const btnLoop = document.getElementById("btn-loop");
   const btnLive = document.getElementById("btn-live");
+  const adminMode = document.getElementById("admin-mode");
   const statusLine = document.getElementById("status-line");
   const searchInput = document.getElementById("search-input");
   const scopeToggle = document.getElementById("scope-toggle");
@@ -49,6 +51,8 @@
   const myQueueList = document.getElementById("my-queue-list");
   const myQueueEmpty = document.getElementById("my-queue-empty");
 
+  // "admin", "poet" (Poet Laureate: can ride the host's Live mode) or "viewer" (read-only).
+  // The server enforces the same rules; this only decides what to show and where Play goes.
   let currentRole = null;
   let currentUsername = "";
   let currentCacheId = "";
@@ -60,7 +64,11 @@
   let localPreviewActive = false;
   let localPreviewBuffering = false;
   let lastHostIsLive = true;
+  // Poet Laureate only: this browser is mirroring the host's Live mode.
   let guestLiveIntent = false;
+  // Admin only: "Preview - Browser" is selected, so playback stays in this browser and the
+  // jingle machine is left alone.
+  let adminBrowserPreview = false;
   let lastHostLoopMode = "off";
   let localLoopMode = "off";
   let lastHostPlayState = "stopped";
@@ -131,67 +139,59 @@
     appRoot.classList.remove("hidden");
   }
 
-  function updateRoleBadge() {
-    if (currentRole === "admin") {
-      roleBadge.textContent = "Admin";
-      roleBadge.classList.remove("hidden");
-    } else if (currentRole === "user") {
-      roleBadge.textContent = "User";
-      roleBadge.classList.remove("hidden");
-    } else {
-      roleBadge.classList.add("hidden");
+  const ROLE_LABELS = { admin: "Admin", poet: "Poet Laureate", viewer: "Read Only" };
+
+  function setAccount(session) {
+    currentRole = session ? session.role : null;
+    currentUsername = session ? session.username || "" : "";
+    roleBadge.textContent = ROLE_LABELS[currentRole] || "";
+    roleBadge.classList.toggle("hidden", !ROLE_LABELS[currentRole]);
+    accountName.textContent = session ? session.display_name || currentUsername : "";
+    accountAvatar.classList.toggle("hidden", !(session && session.avatar_url));
+    if (session && session.avatar_url) {
+      accountAvatar.src = session.avatar_url;
     }
+    adminBrowserPreview =
+      currentRole === "admin" && sessionStorage.getItem(BROWSER_PREVIEW_STORAGE_KEY) === "1";
+    adminMode.classList.toggle("hidden", currentRole !== "admin");
+    btnLive.classList.toggle("hidden", currentRole !== "poet");
+  }
+
+  // Why sign-in didn't finish: the server returns here with ?login=<reason>.
+  const LOGIN_PROBLEMS = {
+    denied: "Sign-in was cancelled on Discord.",
+    retry: "Sign-in didn't finish in this browser (it may have opened in another app or browser). Please try again.",
+    not_member: "That Discord account isn't a member of our Discord server.",
+    failed: "Discord couldn't be reached. Please try again in a moment.",
+    unavailable: "Signing in isn't set up on this server yet.",
+  };
+
+  function showLoginProblem() {
+    const params = new URLSearchParams(window.location.search);
+    const reason = params.get("login");
+    if (!reason) return;
+    loginError.textContent = LOGIN_PROBLEMS[reason] || LOGIN_PROBLEMS.failed;
+    loginLink.classList.toggle("hidden", reason === "unavailable");
+    // Drop the reason from the address bar, so a reload doesn't show it again.
+    window.history.replaceState(null, "", window.location.pathname);
   }
 
   async function checkSession() {
+    showLoginProblem();
     try {
-      const response = await fetch("/api/session");
+      const response = await fetch("/api/session", { cache: "no-store" });
       const data = await response.json();
       if (data.authenticated) {
-        currentRole = data.role;
-        currentUsername = data.username || "";
-        updateRoleBadge();
+        setAccount(data);
         showAppRoot();
         initApp();
         return;
       }
     } catch (err) {
-      // fall through to login screen
-    }
-    currentRole = null;
-    currentUsername = "";
-    updateRoleBadge();
-    showLoginScreen();
-  }
-
-  async function submitLogin() {
-    loginError.textContent = "";
-    const username = loginUsername.value.trim();
-    const password = loginPassword.value;
-    if (!username || !password) {
-      loginError.textContent = "Enter a username and password.";
-      return;
-    }
-    try {
-      const response = await fetch("/api/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
-      });
-      const data = await response.json();
-      if (!response.ok || !data.ok) {
-        loginError.textContent = "Invalid username or password.";
-        return;
-      }
-      currentRole = data.role;
-      currentUsername = data.username || "";
-      loginPassword.value = "";
-      updateRoleBadge();
-      showAppRoot();
-      initApp();
-    } catch (err) {
       loginError.textContent = "Could not reach the server.";
     }
+    setAccount(null);
+    showLoginScreen();
   }
 
   async function logout() {
@@ -200,16 +200,14 @@
     } catch (err) {
       // ignore - we're logging out client-side regardless
     }
-    currentRole = null;
-    currentUsername = "";
-    updateRoleBadge();
+    if (localPreviewActive) {
+      stopLocalPreview();
+    }
+    sessionStorage.removeItem(BROWSER_PREVIEW_STORAGE_KEY);
+    setAccount(null);
     showLoginScreen();
   }
 
-  loginSubmit.addEventListener("click", submitLogin);
-  loginPassword.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") submitLogin();
-  });
   logoutBtn.addEventListener("click", logout);
 
   // -------------------------------------------------------------------------
@@ -262,11 +260,14 @@
   }
 
   function updateControlsEnabled() {
-    const enabled = agentConnected;
-    btnPause.disabled = !enabled && !localPreviewActive;
-    btnStop.disabled = !enabled && !localPreviewActive;
+    // Pause/Stop act on the browser's own preview, or on the jingle machine when mirroring it.
+    const canControl = isMirroringHost() || localPreviewActive;
+    btnPause.disabled = !canControl;
+    btnStop.disabled = !canControl;
     btnLoop.disabled = false;
-    btnLive.disabled = !enabled;
+    btnLive.disabled = !agentConnected;
+    renderQueueSendButton();
+    renderResumeButton();
   }
 
   offlineRefreshBtn.addEventListener("click", () => {
@@ -337,12 +338,14 @@
       const name = document.createElement("span");
       name.className = "up-next-name";
       name.textContent = `${entry.position + 1}. ${entry.name}`;
-      const cancelBtn = document.createElement("button");
-      cancelBtn.className = "pager-btn up-next-cancel";
-      cancelBtn.textContent = "Cancel";
-      cancelBtn.addEventListener("click", () => cancelQueuedJingle(entry.queue_id));
       item.appendChild(name);
-      item.appendChild(cancelBtn);
+      if (currentRole !== "viewer") {
+        const cancelBtn = document.createElement("button");
+        cancelBtn.className = "pager-btn up-next-cancel";
+        cancelBtn.textContent = "Cancel";
+        cancelBtn.addEventListener("click", () => cancelQueuedJingle(entry.queue_id));
+        item.appendChild(cancelBtn);
+      }
       upNextList.appendChild(item);
     });
   }
@@ -399,6 +402,10 @@
     });
   }
 
+  function renderQueueSendButton() {
+    myQueueSendBtn.textContent = isMirroringHost() ? "Send to Jingle Machine" : "Play Queue in Browser";
+  }
+
   function addToMyQueue(item) {
     myQueue.push({ cache_id: item.cache_id, name: item.name });
     renderMyQueue();
@@ -426,11 +433,11 @@
 
   async function sendQueueToJingleMachine() {
     if (myQueue.length === 0) return;
-    if (agentConnected && isMirroringHost()) {
+    if (isMirroringHost()) {
       const body = {
         cache_id: myQueue[0].cache_id,
         loop_mode: "continuous",
-        live: btnLive.dataset.live !== "false",
+        live: lastHostIsLive,
         queue: myQueue.map((entry) => entry.cache_id),
       };
       const data = await callControl("/api/playback/play", body);
@@ -463,7 +470,9 @@
     const total = Number.isFinite(totalCount) ? Math.max(totalCount, entries.length) : entries.length;
     // Only the user who started the live queue (or an admin) may clear it; the
     // server enforces the same rule.
-    const canClear = currentRole === "admin" || (Boolean(liveQueueOwner) && liveQueueOwner === currentUsername);
+    const canClear =
+      currentRole === "admin" ||
+      (currentRole === "poet" && Boolean(liveQueueOwner) && liveQueueOwner === currentUsername);
     liveQueueClearBtn.classList.toggle("hidden", !canClear);
     if (entries.length === 0) {
       liveQueuePanel.classList.add("hidden");
@@ -511,8 +520,11 @@
     }
   });
 
-  function renderResumeButton(hasInterruptedQueue) {
-    resumeQueueBtn.classList.toggle("hidden", !hasInterruptedQueue);
+  let lastHasInterruptedQueue = false;
+
+  function renderResumeButton() {
+    // Resuming plays on the jingle machine, so only offer it while mirroring the host.
+    resumeQueueBtn.classList.toggle("hidden", !(lastHasInterruptedQueue && isMirroringHost()));
   }
 
   resumeQueueBtn.addEventListener("click", async () => {
@@ -529,15 +541,16 @@
     }
     renderQueuedJingles(status.queued_jingles);
     renderLiveQueue(status.active_remote_queue, status.live_queue_owner || "", status.active_remote_queue_total);
-    renderResumeButton(Boolean(status.has_interrupted_queue));
+    lastHasInterruptedQueue = Boolean(status.has_interrupted_queue);
     const isLive = status.is_live_mode !== false;
-    if (currentRole !== "admin" && guestLiveIntent && !isLive) {
-      // Host dropped out of Live while this guest was mirroring it - fall back to local preview
+    if (guestLiveIntent && !isLive) {
+      // Host dropped out of Live while this browser was mirroring it - fall back to local preview
       // so further Plays go to the browser instead of the host's (now Preview) output device.
       guestLiveIntent = false;
       showStatus("Host switched to Preview - your session is back to local preview mode.", true);
     }
     lastHostIsLive = isLive;
+    updateControlsEnabled();
     // Always track the host's real loop/play state, even while local preview owns the
     // Now Playing UI, so the controls are correct the moment this browser mirrors the host
     // again (and the loop button can flag a host/local mismatch).
@@ -566,8 +579,12 @@
     highlightPlayingRow();
   }
 
+  // Whether Play/Pause/Stop/Loop in this browser act on the jingle machine. Otherwise they
+  // only affect playback in this browser, and nothing is sent to the jingle machine.
   function isMirroringHost() {
-    return agentConnected && (currentRole === "admin" || guestLiveIntent);
+    if (!agentConnected) return false;
+    if (currentRole === "admin") return !adminBrowserPreview;
+    return currentRole === "poet" && guestLiveIntent;
   }
 
   function loopModeLabel(mode) {
@@ -605,9 +622,19 @@
   }
 
   function renderModeButton() {
-    const isLive = currentRole === "admin" ? lastHostIsLive : guestLiveIntent;
-    btnLive.dataset.live = String(isLive);
-    btnLive.textContent = isLive ? "Mode: Live" : "Mode: Preview";
+    if (currentRole === "admin") {
+      // With no jingle machine connected, playback can only happen in this browser.
+      const mode = !isMirroringHost() ? "browser" : lastHostIsLive ? "live" : "preview";
+      adminMode.querySelectorAll(".admin-mode-btn").forEach((btn) => {
+        const active = btn.dataset.mode === mode;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-pressed", String(active));
+        btn.disabled = !agentConnected;
+      });
+      return;
+    }
+    btnLive.dataset.live = String(guestLiveIntent);
+    btnLive.textContent = guestLiveIntent ? "Mode: Live" : "Mode: Preview";
   }
 
   function highlightPlayingRow() {
@@ -708,14 +735,14 @@
       return;
     }
     // Only mirror the real host's Live/Preview output when a jingle machine is actually
-    // connected; otherwise (offline, or a guest not mirroring the host) always fall back to
+    // connected; otherwise (offline, or not mirroring the host) always fall back to
     // browser-local preview - which works from the jingleserver cache even with no agent.
-    if (agentConnected && isMirroringHost()) {
+    if (isMirroringHost()) {
       const loopMode = btnLoop.dataset.mode || "off";
       const body = {
         cache_id: item.cache_id,
         loop_mode: loopMode,
-        live: btnLive.dataset.live !== "false",
+        live: lastHostIsLive,
       };
       if (loopMode === "continuous") {
         // Continuous playback must advance through *this* browser's current
@@ -1116,7 +1143,7 @@
       }
       return;
     }
-    if (!agentConnected) return;
+    if (!isMirroringHost()) return;
     callControl("/api/playback/pause");
   });
   btnStop.addEventListener("click", () => {
@@ -1124,15 +1151,15 @@
       stopLocalPreview();
       return;
     }
-    if (!agentConnected) return;
+    if (!isMirroringHost()) return;
     callControl("/api/playback/stop");
   });
 
   btnLoop.addEventListener("click", () => {
     const order = ["off", "loop", "continuous"];
     const next = order[(order.indexOf(btnLoop.dataset.mode || "off") + 1) % order.length];
-    if (!(agentConnected && isMirroringHost())) {
-      // No host to mirror (offline, or not admin/mirroring) - loop mode is purely local state.
+    if (!isMirroringHost()) {
+      // Not mirroring the host (offline, read-only, or previewing in the browser) - loop mode is purely local state.
       localLoopMode = next;
       renderLoopButton();
       if (localPreviewActive) {
@@ -1143,25 +1170,60 @@
     callControl("/api/playback/mode", { loop_mode: next });
   });
 
+  function renderAfterModeChange() {
+    renderModeButton();
+    renderLoopButton();
+    renderPlayButton();
+    updateControlsEnabled();
+  }
+
+  // Poet Laureate: follow the host's Live mode, or go back to previewing in this browser.
   btnLive.addEventListener("click", async () => {
     if (!agentConnected) return;
-    const nextLive = btnLive.dataset.live === "false";
+    const nextLive = !guestLiveIntent;
     const data = await callControl("/api/playback/output", { live: nextLive });
     if (!data.ok) {
       return;
     }
-    if (currentRole === "admin") {
-      lastHostIsLive = nextLive;
-    } else {
-      guestLiveIntent = nextLive;
-      if (guestLiveIntent && localPreviewActive) {
-        // Switched to mirroring the host - the local browser-only preview must stop.
-        stopLocalPreview();
-      }
+    guestLiveIntent = nextLive;
+    if (guestLiveIntent && localPreviewActive) {
+      // Switched to mirroring the host - the local browser-only preview must stop.
+      stopLocalPreview();
     }
-    renderModeButton();
-    renderLoopButton();
-    renderPlayButton();
+    renderAfterModeChange();
+  });
+
+  function setAdminBrowserPreview(enabled) {
+    adminBrowserPreview = enabled;
+    // Remembered across reloads of this tab, so a refresh can't quietly send the next Play
+    // to the jingle machine.
+    if (enabled) {
+      sessionStorage.setItem(BROWSER_PREVIEW_STORAGE_KEY, "1");
+    } else {
+      sessionStorage.removeItem(BROWSER_PREVIEW_STORAGE_KEY);
+    }
+  }
+
+  adminMode.addEventListener("click", async (event) => {
+    const btn = event.target.closest(".admin-mode-btn");
+    if (!btn || !agentConnected) return;
+    if (btn.dataset.mode === "browser") {
+      // Purely local: the jingle machine keeps its current mode and whatever it's playing.
+      setAdminBrowserPreview(true);
+      renderAfterModeChange();
+      return;
+    }
+    const nextLive = btn.dataset.mode === "live";
+    const data = await callControl("/api/playback/output", { live: nextLive });
+    if (!data.ok) {
+      return;
+    }
+    lastHostIsLive = nextLive;
+    setAdminBrowserPreview(false);
+    if (localPreviewActive) {
+      stopLocalPreview();
+    }
+    renderAfterModeChange();
   });
 
   // -------------------------------------------------------------------------
